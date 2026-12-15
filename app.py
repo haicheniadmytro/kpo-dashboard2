@@ -47,6 +47,7 @@ def _get_build_info():
 # 0b. Історія останніх 10 змін
 # ============================================================
 RECENT_CHANGES = [
+    "**v1.24** — «Динаміка»: додано блок «Подібність до аналогічного періоду торік» (Pearson r, Spearman ρ, Cosine) під трьома графіками: щоденна динаміка, YoY по місяцях, накопичувальна сума. Працює в обох режимах — «Тотал» і «Вибрані операції» (у «Вибрані» — з таблицею розбивки по операціях). YoY-графік тепер доступний і для «Вибрані операції».",
     "**v1.23** — Overview: покращено читабельність міток і заголовків блоків (світліший колір, трохи більший шрифт, більші іконки «?»).",
     "**v1.22** — «Динаміка» → «Порівняння по роках (YoY)»: пунктирна лінія аналогічного періоду торік, коли увімкнено «Показати аналогічний період торік».",
     "**v1.21** — Кнопка «Скинути всі фільтри» тепер повертає поля «Мін. кількість за день» та «% погоджень» до 0 / 0–100 (раніше значення поверталися після зміни місяця).",
@@ -609,6 +610,290 @@ def _style_line_traces(fig, font_size=10, font_color=None, show_text=True):
 
 
 # ============================================================
+# 8b. Подібність до аналогічного періоду торік
+# ============================================================
+def _sim_metrics(a, b, include_spearman=True):
+    if a is None or b is None:
+        return None
+    a = np.asarray(a, dtype=float)
+    b = np.asarray(b, dtype=float)
+    if len(a) < 3 or len(a) != len(b):
+        return None
+    if not (np.all(np.isfinite(a)) and np.all(np.isfinite(b))):
+        return None
+
+    pearson = (float(np.corrcoef(a, b)[0, 1])
+               if np.std(a) > 1e-9 and np.std(b) > 1e-9 else np.nan)
+
+    spearman = np.nan
+    if include_spearman:
+        try:
+            spearman = float(pd.Series(a).corr(pd.Series(b), method="spearman"))
+        except Exception:
+            spearman = np.nan
+
+    na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
+    cosine = float(np.dot(a, b) / (na * nb)) if na > 0 and nb > 0 else np.nan
+
+    valid = [s for s in (pearson, spearman, cosine) if not np.isnan(s)]
+    overall = float(np.mean(valid)) if valid else np.nan
+
+    return {
+        "n": int(len(a)),
+        "pearson": pearson,
+        "spearman": spearman,
+        "cosine": cosine,
+        "overall": overall,
+        "overall_pct": overall * 100 if not np.isnan(overall) else np.nan,
+        "include_spearman": include_spearman,
+    }
+
+
+def _similarity_tier(pct):
+    if pct is None or (isinstance(pct, float) and np.isnan(pct)):
+        return "—", None
+    if pct >= 85: return f"🟢 Дуже схоже ({pct:.0f}%)", COLOR_GOOD
+    if pct >= 70: return f"🟢 Схоже ({pct:.0f}%)", COLOR_GOOD
+    if pct >= 50: return f"🟡 Помірно ({pct:.0f}%)", COLOR_WARN
+    if pct >= 30: return f"🟠 Слабко ({pct:.0f}%)", COLOR_WARN
+    return f"🔴 Не схоже ({pct:.0f}%)", COLOR_BAD
+
+
+def _align_daily(cur_daily, prev_daily):
+    if cur_daily is None or prev_daily is None:
+        return None
+    if cur_daily.empty or prev_daily.empty:
+        return None
+    cur = cur_daily.set_index("date")["value"].copy()
+    prev = prev_daily.set_index("date")["value"].copy()
+    leap = (prev.index.month == 2) & (prev.index.day == 29)
+    if leap.any():
+        prev = prev[~leap]
+    prev.index = prev.index + pd.DateOffset(years=1)
+    aligned = pd.DataFrame({"cur": cur, "prev": prev}).dropna()
+    if len(aligned) < 3:
+        return None
+    return aligned["cur"].values, aligned["prev"].values
+
+
+def _align_monthly(yoy_monthly, prev_yoy_monthly, latest_year):
+    if yoy_monthly is None or yoy_monthly.empty:
+        return None
+    if prev_yoy_monthly is None or prev_yoy_monthly.empty:
+        return None
+    cur = yoy_monthly[yoy_monthly["year"] == latest_year].set_index("month_num")["value"]
+    prev = prev_yoy_monthly.set_index("month_num")["value"]
+    aligned = pd.DataFrame({"cur": cur, "prev": prev}).dropna()
+    if len(aligned) < 3:
+        return None
+    return aligned["cur"].values, aligned["prev"].values
+
+
+def _align_cumulative_normalized(cur_cumsum, prev_cumsum):
+    if cur_cumsum is None or cur_cumsum.empty:
+        return None
+    if prev_cumsum is None or prev_cumsum.empty:
+        return None
+    cur = cur_cumsum.copy()
+    prev = prev_cumsum.copy()
+    cur["day_num"] = (cur["date"] - cur["date"].min()).dt.days + 1
+    prev["day_num"] = (prev["date"] - prev["date"].min()).dt.days + 1
+    cur_s = cur.set_index("day_num")["cumulative"]
+    prev_s = prev.set_index("day_num")["cumulative"]
+    aligned = pd.DataFrame({"cur": cur_s, "prev": prev_s}).dropna()
+    if len(aligned) < 3:
+        return None
+    a = aligned["cur"].values.astype(float)
+    b = aligned["prev"].values.astype(float)
+    total_cur = float(a.max())
+    total_prev = float(b.max())
+    a_norm = a / total_cur if total_cur > 0 else a
+    b_norm = b / total_prev if total_prev > 0 else b
+    return a_norm, b_norm, total_cur, total_prev
+
+
+def _render_similarity_block(sim, context_label="", scale_info=None,
+                             extra_caption=None, show_spearman_note=False):
+    if sim is None:
+        st.info(f"ℹ️ Недостатньо спільних точок для розрахунку подібності ({context_label}).")
+        return
+
+    tier_text, tier_color = _similarity_tier(sim["overall_pct"])
+
+    c1, c2, c3 = st.columns([1, 1, 1.35])
+
+    with c1:
+        overall_str = (f"{sim['overall_pct']:.0f}%"
+                       if not np.isnan(sim["overall_pct"]) else "—")
+        items = [
+            {"label": "Загальна оцінка",
+             "value": overall_str,
+             "color": tier_color,
+             "help": "Середнє доступних кореляцій. "
+                     "🟢 ≥85% дуже схоже · 🟢 70–84% схоже · "
+                     "🟡 50–69% помірно · 🟠 30–49% слабко · 🔴 <30% не схоже"},
+            {"label": "Інтерпретація",
+             "value": tier_text.split(" (")[0],
+             "help": tier_text,
+             "color": tier_color},
+        ]
+        st.markdown(metric_group("Подібність", items), unsafe_allow_html=True)
+
+    with c2:
+        corr_items = [
+            {"label": "Pearson r",
+             "value": f"{sim['pearson']:.2f}" if not np.isnan(sim["pearson"]) else "—",
+             "color": _similarity_tier(sim["pearson"] * 100)[1] if not np.isnan(sim["pearson"]) else None,
+             "help": "Лінійна кореляція: −1 (протилежні) … +1 (ідентичні). "
+                     "Чутлива до викидів. Показує, наскільки прямо пропорційно "
+                     "змінюються значення в двох періодах."},
+        ]
+        if sim.get("include_spearman", True):
+            corr_items.append(
+                {"label": "Spearman ρ",
+                 "value": f"{sim['spearman']:.2f}" if not np.isnan(sim["spearman"]) else "—",
+                 "color": _similarity_tier(sim["spearman"] * 100)[1] if not np.isnan(sim["spearman"]) else None,
+                 "help": "Рангова кореляція: −1 … +1. Стійка до викидів. "
+                         "Показує, чи однаковий ПОРЯДОК значень (більші/менші), "
+                         "навіть якщо масштаб різний."}
+            )
+        corr_items.append(
+            {"label": "Косинусна",
+             "value": f"{sim['cosine']:.2f}" if not np.isnan(sim["cosine"]) else "—",
+             "color": _similarity_tier(sim["cosine"] * 100)[1] if not np.isnan(sim["cosine"]) else None,
+             "help": "Кут між векторами: 0…1. Не враховує масштаб. "
+                     "1 = однакова «форма» (напрямок) навіть при різних сумах."}
+        )
+        st.markdown(metric_group("Кореляції", corr_items), unsafe_allow_html=True)
+
+    with c3:
+        detail_items = [
+            {"label": "Точок у порівнянні", "value": f"{sim['n']}",
+             "help": "Скільки точок (днів/місяців) є в обох періодах одночасно"},
+        ]
+        if scale_info:
+            detail_items.extend(scale_info)
+        st.markdown(metric_group("Деталі", detail_items), unsafe_allow_html=True)
+
+    if show_spearman_note:
+        st.caption("ℹ️ Spearman не показано: обидві криві монотонно зростають, "
+                   "тому рангова кореляція завжди = 1 і не несе інформації. "
+                   "Загальна оцінка = середнє Pearson і Cosine.")
+
+    if extra_caption:
+        st.caption(extra_caption)
+
+
+# ============================================================
+# 8c. Розбивка подібності по операціях
+# ============================================================
+def _align_per_op_pairs(cur_per_op, prev_per_op, cur_key, prev_key):
+    if cur_per_op is None or cur_per_op.empty:
+        return {}
+    if prev_per_op is None or prev_per_op.empty:
+        return {}
+    result = {}
+    for op in cur_per_op["operation"].unique():
+        c = cur_per_op[cur_per_op["operation"] == op].set_index(cur_key)["value"]
+        p = prev_per_op[prev_per_op["operation"] == op].set_index(prev_key)["value"]
+        m = pd.DataFrame({"cur": c, "prev": p}).dropna()
+        if len(m) >= 3:
+            result[op] = (m["cur"].values, m["prev"].values)
+    return result
+
+
+def _compute_per_op_cumulative_pairs(cur_filtered, prev_filtered):
+    if cur_filtered.empty or prev_filtered.empty:
+        return {}
+    cur = cur_filtered.groupby(["operation", "date"])["value"].sum().reset_index().sort_values(["operation", "date"])
+    prev = prev_filtered.groupby(["operation", "date"])["value"].sum().reset_index().sort_values(["operation", "date"])
+    if cur.empty or prev.empty:
+        return {}
+    cur["cumulative"] = cur.groupby("operation")["value"].cumsum()
+    prev["cumulative"] = prev.groupby("operation")["value"].cumsum()
+    cur["day_num"] = cur.groupby("operation")["date"].transform(lambda x: (x - x.min()).dt.days + 1)
+    prev["day_num"] = prev.groupby("operation")["date"].transform(lambda x: (x - x.min()).dt.days + 1)
+    result = {}
+    for op in cur["operation"].unique():
+        c = cur[cur["operation"] == op].set_index("day_num")["cumulative"]
+        p = prev[prev["operation"] == op].set_index("day_num")["cumulative"]
+        m = pd.DataFrame({"cur": c, "prev": p}).dropna()
+        if len(m) >= 3:
+            a = m["cur"].values.astype(float)
+            b = m["prev"].values.astype(float)
+            a = a / a.max() if a.max() > 0 else a
+            b = b / b.max() if b.max() > 0 else b
+            result[op] = (a, b)
+    return result
+
+
+def _compute_per_op_monthly_pairs(cur_per_op_monthly, prev_per_op_monthly, latest_year):
+    if cur_per_op_monthly is None or cur_per_op_monthly.empty:
+        return {}
+    if prev_per_op_monthly is None or prev_per_op_monthly.empty:
+        return {}
+    cur = cur_per_op_monthly[cur_per_op_monthly["year"] == latest_year]
+    result = {}
+    for op in cur["operation"].unique():
+        c = cur[cur["operation"] == op].set_index("month_num")["value"]
+        p = prev_per_op_monthly[prev_per_op_monthly["operation"] == op].set_index("month_num")["value"]
+        m = pd.DataFrame({"cur": c, "prev": p}).dropna()
+        if len(m) >= 3:
+            result[op] = (m["cur"].values, m["prev"].values)
+    return result
+
+
+def _render_per_op_similarity_table(per_op_pairs, include_spearman=True, caption=None):
+    if not per_op_pairs or len(per_op_pairs) < 2:
+        return
+    rows = []
+    for op, (a, b) in per_op_pairs.items():
+        sim = _sim_metrics(a, b, include_spearman=include_spearman)
+        if sim is None:
+            continue
+        row = {
+            "Операція": op,
+            "N": sim["n"],
+            "Pearson": sim["pearson"],
+            "Cosine": sim["cosine"],
+            "Оцінка": sim["overall_pct"],
+        }
+        if include_spearman:
+            row["Spearman"] = sim["spearman"]
+        rows.append(row)
+    if not rows:
+        return
+    df_t = pd.DataFrame(rows)
+    if "Оцінка" in df_t.columns:
+        df_t = df_t.sort_values("Оцінка", ascending=False, na_position="last")
+    df_t["Оцінка"] = df_t["Оцінка"].apply(
+        lambda x: (f"{'🟢' if x >= 70 else '🟡' if x >= 50 else '🟠' if x >= 30 else '🔴'} {x:.0f}%")
+        if pd.notna(x) else "—"
+    )
+    for col in ["Pearson", "Spearman", "Cosine"]:
+        if col in df_t.columns:
+            df_t[col] = df_t[col].apply(lambda x: f"{x:.2f}" if pd.notna(x) else "—")
+
+    col_config = {}
+    if "Pearson" in df_t.columns:
+        col_config["Pearson"] = st.column_config.TextColumn(
+            "Pearson", help="Лінійна кореляція −1…+1. Чутлива до викидів.")
+    if "Spearman" in df_t.columns:
+        col_config["Spearman"] = st.column_config.TextColumn(
+            "Spearman", help="Рангова кореляція −1…+1. Стійка до викидів.")
+    if "Cosine" in df_t.columns:
+        col_config["Cosine"] = st.column_config.TextColumn(
+            "Cosine", help="Кут між векторами 0…1. Не враховує масштаб.")
+    if "Оцінка" in df_t.columns:
+        col_config["Оцінка"] = st.column_config.TextColumn(
+            "Оцінка", help="Середнє доступних кореляцій × 100%")
+
+    st.dataframe(df_t, use_container_width=True, hide_index=True, column_config=col_config)
+    if caption:
+        st.caption(caption)
+
+
+# ============================================================
 # 9. Основна
 # ============================================================
 st.title("📊 Dashboard погоджень КПО")
@@ -759,7 +1044,6 @@ def _list_available_periods(period_type, df_dates):
     return result
 
 
-# ---- Callback скидання фільтрів по днях (виконується ДО перерендеру) ----
 def _reset_day_filters():
     st.session_state["min_qty_input"] = 0
     st.session_state["pct_min_input"] = 0.0
@@ -980,7 +1264,6 @@ min_val = daily_total.min() if not daily_total.empty else 0
 peak_avg_ratio = peak / daily_avg if daily_avg > 0 else 0
 busiest_weekday, busiest_weekday_val = calc_busiest_weekday(filtered)
 
-# FIX #1+#3: period_ops з повного df (усі операції) + _kept_dates — а не з filtered (який у режимі «Тотал» містить лише рядки «Тотал»)
 _period_ops_mask = _period_base_mask & df["date"].isin(_kept_dates) & (df["operation"] != "Тотал")
 period_ops = with_data(df[_period_ops_mask])
 
@@ -1488,27 +1771,73 @@ with tab2:
     fig_daily_detailed.update_layout(height=440, hovermode="x unified", margin=dict(l=10, r=10, t=40, b=10))
     st.plotly_chart(fig_daily_detailed, use_container_width=True)
 
-    if operation_mode == "Тотал":
-        st.subheader("📊 Порівняння по роках (YoY)")
-        yoy_data = with_data(df[df["operation"] == "Тотал"]).copy()
-        yoy_data = yoy_data[yoy_data["year"].isin(selected_years if selected_years else sorted(df["year"].unique()))]
-        yoy_monthly = yoy_data.groupby(["year", "month"])["value"].sum().reset_index()
-        yoy_monthly["month_num"] = yoy_monthly["month"].apply(lambda x: pd.Period(x).month)
-        yoy_monthly["month_label"] = yoy_monthly["month"].apply(lambda x: pd.Period(x).strftime("%b"))
+    # ===== Подібність: щоденна динаміка (обидва режими) =====
+    if compare_prev_year and _prev_year_available and prev_year_range is not None:
+        st.markdown("##### 🎯 Подібність: щоденна динаміка")
+        _cur_agg = with_data(filtered).groupby("date")["value"].sum().reset_index()
+        _prev_mask = ((df["operation"] == "Тотал") if operation_mode == "Тотал"
+                      else df["operation"].isin(selected_operations))
+        _prev_frame = with_data(df[_prev_mask
+                                    & (df["date"] >= prev_year_range[0])
+                                    & (df["date"] <= prev_year_range[1])])
+        _prev_agg = _prev_frame.groupby("date")["value"].sum().reset_index() if not _prev_frame.empty else None
 
-        # Пунктир: весь минулий рік для найновішого року на графіку (лише коли увімкнено чекбокс)
-        prev_yoy_monthly = None
-        if compare_prev_year and not yoy_monthly.empty:
-            latest_year = int(yoy_monthly["year"].max())
-            prev_df = with_data(df[(df["operation"] == "Тотал") & (df["year"] == latest_year - 1)]).copy()
-            if not prev_df.empty:
-                prev_yoy_monthly = prev_df.groupby("month")["value"].sum().reset_index()
-                prev_yoy_monthly["month_num"] = prev_yoy_monthly["month"].apply(lambda x: pd.Period(x).month)
-                prev_yoy_monthly["month_label"] = prev_yoy_monthly["month"].apply(lambda x: pd.Period(x).strftime("%b"))
-                prev_yoy_monthly["year"] = latest_year - 1
+        _aligned = _align_daily(_cur_agg, _prev_agg)
+        if _aligned is None:
+            st.info("ℹ️ Недостатньо спільних днів (≥ 3) для порівняння.")
+        else:
+            _a, _b = _aligned
+            _sim = _sim_metrics(_a, _b, include_spearman=True)
+            _mean_cur = float(np.mean(_a)); _mean_prev = float(np.mean(_b))
+            _scale = ((_mean_cur - _mean_prev) / _mean_prev * 100) if _mean_prev > 0 else np.nan
+            _scale_str = "—" if np.isnan(_scale) else f"{'↑' if _scale > 0 else '↓'} {abs(_scale):.1f}%"
 
-        # Порядок осі X: 12 місяців, щоб пунктир і суцільні лінії були на одній шкалі
-        axis_frames = [yoy_monthly] + ([prev_yoy_monthly] if prev_yoy_monthly is not None else [])
+            _render_similarity_block(
+                _sim, context_label="щоденна динаміка",
+                scale_info=[
+                    {"label": "Середнє зараз", "value": f"{_mean_cur:.0f}",
+                     "help": "Середньоденне навантаження зараз"},
+                    {"label": "Середнє торік", "value": f"{_mean_prev:.0f}",
+                     "help": "Середньоденне торік"},
+                    {"label": "Зміна масштабу", "value": _scale_str,
+                     "help": "Зміна середнього, %"},
+                ],
+            )
+
+            # Розбивка по операціях — лише в режимі «Вибрані операції», ≥ 2 операцій
+            if operation_mode != "Тотал" and len(selected_operations) >= 2 and not _prev_frame.empty:
+                st.markdown("**Розбивка по операціях**")
+                _cur_per_op = with_data(filtered).groupby(["operation", "date"])["value"].sum().reset_index()
+                _prev_per_op = (_prev_frame[_prev_frame["operation"].isin(selected_operations)]
+                                .groupby(["operation", "date"])["value"].sum().reset_index())
+                if not _prev_per_op.empty:
+                    _leap = (_prev_per_op["date"].dt.month == 2) & (_prev_per_op["date"].dt.day == 29)
+                    _prev_per_op = _prev_per_op[~_leap].copy()
+                    _prev_per_op["date"] = _prev_per_op["date"] + pd.DateOffset(years=1)
+                    _pairs = _align_per_op_pairs(_cur_per_op, _prev_per_op, "date", "date")
+                    _render_per_op_similarity_table(_pairs, include_spearman=True)
+
+    # ===== YoY (розгорнуто на обидва режими) =====
+    st.subheader("📊 Порівняння по роках (YoY)")
+    _yoy_base_mask = (df["operation"] == "Тотал") if operation_mode == "Тотал" else df["operation"].isin(selected_operations)
+    yoy_data = with_data(df[_yoy_base_mask]).copy()
+    yoy_data = yoy_data[yoy_data["year"].isin(selected_years if selected_years else sorted(df["year"].unique()))]
+    yoy_monthly = yoy_data.groupby(["year", "month"])["value"].sum().reset_index()
+    yoy_monthly["month_num"] = yoy_monthly["month"].apply(lambda x: pd.Period(x).month)
+    yoy_monthly["month_label"] = yoy_monthly["month"].apply(lambda x: pd.Period(x).strftime("%b"))
+
+    prev_yoy_monthly = None
+    if compare_prev_year and not yoy_monthly.empty:
+        latest_year = int(yoy_monthly["year"].max())
+        prev_df = with_data(df[_yoy_base_mask & (df["year"] == latest_year - 1)]).copy()
+        if not prev_df.empty:
+            prev_yoy_monthly = prev_df.groupby("month")["value"].sum().reset_index()
+            prev_yoy_monthly["month_num"] = prev_yoy_monthly["month"].apply(lambda x: pd.Period(x).month)
+            prev_yoy_monthly["month_label"] = prev_yoy_monthly["month"].apply(lambda x: pd.Period(x).strftime("%b"))
+            prev_yoy_monthly["year"] = latest_year - 1
+
+    axis_frames = [yoy_monthly] + ([prev_yoy_monthly] if prev_yoy_monthly is not None else [])
+    if not yoy_monthly.empty:
         all_monthly = pd.concat(axis_frames, ignore_index=True).sort_values(["year", "month_num"])
         month_axis_order = all_monthly.drop_duplicates("month_num").sort_values("month_num")["month_label"].tolist()
 
@@ -1527,6 +1856,52 @@ with tab2:
 
         fig_yoy.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
         st.plotly_chart(fig_yoy, use_container_width=True)
+    else:
+        st.info("ℹ️ Немає даних для порівняння по роках.")
+
+    # ===== Подібність: помісячні суми (обидва режими) =====
+    if prev_yoy_monthly is not None and not yoy_monthly.empty:
+        st.markdown("##### 🎯 Подібність: помісячні суми")
+        _latest_year = int(yoy_monthly["year"].max())
+        _aligned_m = _align_monthly(yoy_monthly, prev_yoy_monthly, _latest_year)
+        if _aligned_m is None:
+            st.info("ℹ️ Недостатньо спільних місяців (≥ 3) для порівняння.")
+        else:
+            _am, _bm = _aligned_m
+            _sim_m = _sim_metrics(_am, _bm, include_spearman=True)
+            _mean_cur_m = float(np.mean(_am)); _mean_prev_m = float(np.mean(_bm))
+            _scale_m = ((_mean_cur_m - _mean_prev_m) / _mean_prev_m * 100) if _mean_prev_m > 0 else np.nan
+            _scale_m_str = "—" if np.isnan(_scale_m) else f"{'↑' if _scale_m > 0 else '↓'} {abs(_scale_m):.1f}%"
+
+            _render_similarity_block(
+                _sim_m, context_label="помісячні суми",
+                scale_info=[
+                    {"label": f"Середнє {_latest_year}", "value": f"{_mean_cur_m:.0f}",
+                     "help": f"Середньомісячна сума за {_latest_year} (тільки наявні місяці)"},
+                    {"label": f"Середнє {_latest_year - 1}", "value": f"{_mean_prev_m:.0f}",
+                     "help": f"Середньомісячна сума за {_latest_year - 1}"},
+                    {"label": "Зміна масштабу", "value": _scale_m_str,
+                     "help": "Зміна середньомісячної суми, %"},
+                ],
+                extra_caption=f"ℹ️ Порівнюються місяці, наявні в обох роках.",
+            )
+
+            # Розбивка по операціях (тільки Вибрані, ≥ 2 операцій)
+            if operation_mode != "Тотал" and len(selected_operations) >= 2:
+                st.markdown("**Розбивка по операціях**")
+                _yoy_per_op = with_data(df[df["operation"].isin(selected_operations)]).copy()
+                _yoy_per_op = _yoy_per_op[_yoy_per_op["year"].isin(selected_years if selected_years else sorted(df["year"].unique()))]
+                if not _yoy_per_op.empty:
+                    _yoy_per_op_m = _yoy_per_op.groupby(["year", "operation", "month"])["value"].sum().reset_index()
+                    _yoy_per_op_m["month_num"] = _yoy_per_op_m["month"].apply(lambda x: pd.Period(x).month)
+
+                    _prev_per_op = with_data(df[df["operation"].isin(selected_operations) & (df["year"] == _latest_year - 1)]).copy()
+                    if not _prev_per_op.empty:
+                        _prev_per_op_m = _prev_per_op.groupby(["operation", "month"])["value"].sum().reset_index()
+                        _prev_per_op_m["month_num"] = _prev_per_op_m["month"].apply(lambda x: pd.Period(x).month)
+
+                        _pairs_m = _compute_per_op_monthly_pairs(_yoy_per_op_m, _prev_per_op_m, _latest_year)
+                        _render_per_op_similarity_table(_pairs_m, include_spearman=True)
 
     st.subheader("📈 Накопичувальна сума за період")
     if operation_mode == "Тотал":
@@ -1560,6 +1935,58 @@ with tab2:
     fig_cum.update_xaxes(tickformat="%d.%m", title_text="Дата")
     fig_cum.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
     st.plotly_chart(fig_cum, use_container_width=True)
+
+    # ===== Подібність: накопичувальна сума (обидва режими) =====
+    if compare_prev_year and _prev_year_available and prev_year_range is not None:
+        st.markdown("##### 🎯 Подібність: накопичувальна сума")
+        _cur_cum = with_data(filtered).groupby("date")["value"].sum().sort_index().cumsum().reset_index()
+        _cur_cum.columns = ["date", "cumulative"]
+        _prev_mask_c = ((df["operation"] == "Тотал") if operation_mode == "Тотал"
+                        else df["operation"].isin(selected_operations))
+        _prev_frame_c = with_data(df[_prev_mask_c
+                                      & (df["date"] >= prev_year_range[0])
+                                      & (df["date"] <= prev_year_range[1])])
+        if not _prev_frame_c.empty:
+            _prev_cum = _prev_frame_c.groupby("date")["value"].sum().sort_index().cumsum().reset_index()
+            _prev_cum.columns = ["date", "cumulative"]
+        else:
+            _prev_cum = None
+
+        _aligned_c = _align_cumulative_normalized(_cur_cum, _prev_cum) if _prev_cum is not None else None
+        if _aligned_c is None:
+            st.info("ℹ️ Недостатньо спільних точок (≥ 3) для порівняння.")
+        else:
+            _an, _bn, _tot_cur, _tot_prev = _aligned_c
+            _sim_c = _sim_metrics(_an, _bn, include_spearman=False)
+            _scale_c = ((_tot_cur - _tot_prev) / _tot_prev * 100) if _tot_prev > 0 else np.nan
+            _scale_c_str = "—" if np.isnan(_scale_c) else f"{'↑' if _scale_c > 0 else '↓'} {abs(_scale_c):.1f}%"
+
+            _render_similarity_block(
+                _sim_c, context_label="накопичувальна сума",
+                scale_info=[
+                    {"label": "Сума зараз", "value": f"{_tot_cur:,.0f}",
+                     "help": "Накопичено за поточний період"},
+                    {"label": "Сума торік", "value": f"{_tot_prev:,.0f}",
+                     "help": "Накопичено за аналогічний період торік"},
+                    {"label": "Зміна масштабу", "value": _scale_c_str,
+                     "help": "Зміна загальної суми, %"},
+                ],
+                show_spearman_note=True,
+                extra_caption="ℹ️ Кореляції на нормалізованих кривих (0→1) — "
+                              "схожість «швидкості накопичення», а не обсягу.",
+            )
+
+            # Розбивка по операціях (тільки Вибрані, ≥ 2 операцій)
+            if operation_mode != "Тотал" and len(selected_operations) >= 2 and not _prev_frame_c.empty:
+                st.markdown("**Розбивка по операціях**")
+                _pairs_c = _compute_per_op_cumulative_pairs(
+                    with_data(filtered),
+                    _prev_frame_c[_prev_frame_c["operation"].isin(selected_operations)],
+                )
+                _render_per_op_similarity_table(
+                    _pairs_c, include_spearman=False,
+                    caption="ℹ️ Spearman не показано (монотонні криві → завжди 1).",
+                )
 
     st.subheader("🔍 Аномальні дні")
     anomalies = detect_anomalies(filtered, window=14, threshold=3.0)
@@ -1712,323 +2139,3 @@ with tab3:
             st.plotly_chart(fig_compare_ops, use_container_width=True)
     else:
         st.info("Немає даних про окремі операції для вибраного періоду.")
-
-
-# ============================================================
-# TAB 4: НАВАНТАЖЕННЯ
-# ============================================================
-with tab4:
-    st.subheader("📅 Аналіз навантаження")
-    st.subheader("📊 Середнє навантаження за днями тижня")
-    daily_sum = filtered_stats.groupby("date")["value"].sum().reset_index()
-    daily_sum["weekday_ua"] = daily_sum["date"].dt.day_name().map(WEEKDAY_UA)
-    weekday_avg = daily_sum.groupby("weekday_ua")["value"].mean().reindex(WEEKDAY_ORDER_UA).reset_index()
-    weekday_avg.columns = ["weekday", "avg_value"]
-    weekday_avg["avg_value"] = weekday_avg["avg_value"].fillna(0)
-    fig_weekday_avg = px.bar(weekday_avg, x="weekday", y="avg_value",
-        text=weekday_avg["avg_value"].round(1).astype(str),
-        labels={"weekday": "День тижня", "avg_value": "Середня кількість"},
-        title="Середня кількість операцій по днях тижня")
-    fig_weekday_avg.update_traces(textposition="outside")
-    fig_weekday_avg.update_layout(height=360, margin=dict(l=10, r=10, t=20, b=10))
-    st.plotly_chart(fig_weekday_avg, use_container_width=True)
-
-    st.subheader("📅 Будні vs вихідні")
-    week_data = filtered.assign(
-        period_type=filtered["is_weekend"].map({False: "Будні", True: "Вихідні"})
-    ).groupby(["month", "period_type"], as_index=False)["value"].sum()
-    week_data["month_total"] = week_data.groupby("month")["value"].transform("sum")
-    week_data["percent"] = (week_data["value"] / week_data["month_total"] * 100).round(1)
-    week_data["text"] = week_data["percent"].astype(str) + "%"
-    week_data["month_label"] = week_data["month"].apply(lambda x: pd.Period(x).strftime("%m.%Y"))
-    fig_week = px.bar(week_data, x="month_label", y="value", color="period_type", barmode="group",
-        text="text", labels={"month_label": "Місяць", "value": "Кількість", "period_type": ""})
-    fig_week.update_traces(textposition="outside")
-    fig_week.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
-    st.plotly_chart(fig_week, use_container_width=True)
-
-    st.subheader("🌡️ Теплова карта навантаження (Місяць × День тижня)")
-    st.caption("ℹ️ Карта показує повний період без урахування фільтрів по днях.")
-
-    daily_heat = with_data(df[df["operation"] == "Тотал"]).copy()
-    daily_heat = daily_heat[daily_heat["date"] <= today]
-    if period_mode == "За місяцями":
-        daily_heat = daily_heat[daily_heat["month"].isin(selected_months)]
-    else:
-        daily_heat = daily_heat[(daily_heat["date"] >= custom_range[0]) & (daily_heat["date"] <= custom_range[1])]
-    daily_heat = daily_heat.groupby("date")["value"].sum().reset_index()
-    daily_heat["month_label"] = daily_heat["date"].dt.strftime("%m.%Y")
-    daily_heat["weekday_ua"] = daily_heat["date"].dt.day_name().map(WEEKDAY_UA)
-    heat_data = daily_heat.groupby(["month_label", "weekday_ua"])["value"].mean().reset_index()
-    heat_pivot = heat_data.pivot(index="month_label", columns="weekday_ua", values="value").fillna(0)
-    heat_pivot = heat_pivot.reindex(columns=WEEKDAY_ORDER_UA)
-
-    def _sort_m(ms):
-        try: return datetime.strptime(ms, "%m.%Y")
-        except Exception: return datetime(1900, 1, 1)
-    heat_pivot = heat_pivot.reindex(sorted(heat_pivot.index, key=_sort_m))
-    heatmap_height = max(420, min(2400, len(heat_pivot.index) * 38))
-    fig_heatmap = px.imshow(heat_pivot, text_auto=".1f", aspect="auto",
-        labels=dict(x="День тижня", y="Місяць", color="Середня кількість"),
-        color_continuous_scale=KPO_HEAT_SCALE)
-    fig_heatmap.update_layout(height=heatmap_height, margin=dict(l=10, r=10, t=20, b=10))
-    fs = 12 if len(heat_pivot.index) <= 12 else (10 if len(heat_pivot.index) <= 24 else 8)
-    fig_heatmap.update_traces(textfont=dict(size=fs))
-    st.plotly_chart(fig_heatmap, use_container_width=True)
-
-    st.subheader("📊 Стабільність навантаження")
-    col1, col2, col3 = st.columns(3)
-    col1.markdown(custom_metric("Середнє за день", f"{daily_avg:.0f}" if daily_avg > 0 else "—"), unsafe_allow_html=True)
-    col2.markdown(custom_metric("Стандартне відхилення", f"{std:.1f}" if std > 0 else "—"), unsafe_allow_html=True)
-    col3.markdown(custom_metric("Коефіцієнт варіації (CV)", f"{cv:.1f}%" if cv > 0 else "—"), unsafe_allow_html=True)
-
-    st.subheader("📊 Розподіл відхилень від середнього (крива щільності)")
-    daily_totals = filtered_stats.groupby("date")["value"].sum().reset_index()
-    daily_totals["is_weekend"] = daily_totals["date"].dt.dayofweek >= 5
-    if len(daily_totals) >= 3:
-        mean_all = daily_totals["value"].mean()
-        daily_totals["dev_all"] = (daily_totals["value"] - mean_all) / mean_all * 100
-        wd_local = daily_totals["is_weekend"] == False
-        we_local = daily_totals["is_weekend"] == True
-        mean_wd = daily_totals.loc[wd_local, "value"].mean() if wd_local.any() else None
-        mean_we = daily_totals.loc[we_local, "value"].mean() if we_local.any() else None
-        daily_totals["dev_weekday"] = None
-        if mean_wd is not None and mean_wd != 0:
-            daily_totals.loc[wd_local, "dev_weekday"] = ((daily_totals.loc[wd_local, "value"] - mean_wd) / mean_wd * 100)
-        daily_totals["dev_weekend"] = None
-        if mean_we is not None and mean_we != 0:
-            daily_totals.loc[we_local, "dev_weekend"] = ((daily_totals.loc[we_local, "value"] - mean_we) / mean_we * 100)
-        dev_data, group_names = [], []
-        dev_all = daily_totals["dev_all"].dropna().values
-        if len(dev_all) > 1: dev_data.append(dev_all); group_names.append("Всі дні")
-        dev_wd = daily_totals.loc[wd_local, "dev_weekday"].dropna().values if wd_local.any() else np.array([])
-        if len(dev_wd) > 1: dev_data.append(dev_wd); group_names.append("Будні")
-        dev_we = daily_totals.loc[we_local, "dev_weekend"].dropna().values if we_local.any() else np.array([])
-        if len(dev_we) > 1: dev_data.append(dev_we); group_names.append("Вихідні")
-
-        if dev_data:
-            fig_density = go.Figure()
-            colors = {"Всі дні": KPO_CYAN, "Будні": KPO_GREEN, "Вихідні": KPO_AMBER}
-            max_density = 0
-            for gn, data in zip(group_names, dev_data):
-                if len(data) > 1:
-                    x_min, x_max = data.min() - 10, data.max() + 10
-                    x_grid = np.linspace(x_min, x_max, 200)
-                    density = gaussian_kde_np(data, x_grid)
-                    max_density = max(max_density, max(density))
-                    line_dash = "dash" if len(data) < 5 else "solid"
-                    disp = f"{gn} (n={len(data)}, орієнтир)" if len(data) < 5 else gn
-                    fig_density.add_trace(go.Scatter(x=x_grid, y=density, mode='lines', name=disp,
-                        line=dict(color=colors.get(gn, "gray"), width=2.5, dash=line_dash), fill='none'))
-            if max_density > 0:
-                fig_density.add_trace(go.Scatter(x=[0, 0], y=[0, max_density * 1.1], mode='lines',
-                    name='Середнє (0%)', line=dict(color=KPO_RED, width=2, dash='dash'), showlegend=True))
-                median_all = np.median(dev_all) if len(dev_all) > 0 else None
-                if median_all is not None:
-                    fig_density.add_trace(go.Scatter(x=[median_all, median_all], y=[0, max_density * 1.1],
-                        mode='lines', name=f'Медіана ({median_all:.1f}%)',
-                        line=dict(color=KPO_TEXT, width=2, dash='dash'), showlegend=True))
-            fig_density.update_layout(title="Криві щільності відхилень",
-                xaxis_title="Відхилення, %", yaxis_title="Щільність", height=400,
-                margin=dict(l=10, r=10, t=40, b=10))
-            st.plotly_chart(fig_density, use_container_width=True)
-
-            density_stats = analyze_density(group_names, dev_data)
-            if density_stats:
-                st.markdown("**📊 Статистика розподілу**")
-                for name, s in density_stats.items():
-                    with st.expander(f"{name} — {s['reliability_txt']}", expanded=False):
-                        st.write(f"**Розкид:** {s['width_txt']}")
-                        st.write(f"**Форма:** {s['skew_txt']}")
-                        st.write(f"**Пік:** {s['peak']:+.1f}% (частота {s['peak_pct']:.0f}%, {s['peak_count']} днів)")
-                        st.write(f"**Медіана:** {s['median']:+.1f}% · **IQR:** {s['iqr']:.1f}%")
-                        st.write(f"**Діапазон:** [{s['min']:+.1f}%; {s['max']:+.1f}%]")
-        else:
-            st.info("Недостатньо даних для побудови кривих щільності.")
-    else:
-        st.info("Недостатньо даних для аналізу розподілу.")
-
-
-# ============================================================
-# TAB 5: ПОРІВНЯННЯ ПЕРІОДІВ
-# ============================================================
-with tab5:
-    st.subheader("🆚 Порівняння періодів")
-    st.caption("Виберіть від 2 до 6 місяців. Дельта доступна лише при порівнянні рівно двох періодів.")
-
-    all_months_sorted = sorted(df["month"].unique(), reverse=True)
-    if len(all_months_sorted) < 2:
-        st.info("Потрібно щонайменше два місяці даних.")
-    else:
-        max_n = min(6, len(all_months_sorted))
-        n_options = list(range(2, max_n + 1))
-        if not n_options:
-            st.info(f"Недостатньо місяців з даними (доступно {len(all_months_sorted)}).")
-        else:
-            n_periods = st.radio("Кількість періодів", options=n_options, index=0, horizontal=True, key="cmp_n_periods")
-
-            if n_periods <= 3:
-                cols = st.columns(n_periods)
-            else:
-                cols = []
-                for _ in range((n_periods + 2) // 3):
-                    row_cols = st.columns(3)
-                    for c in row_cols:
-                        if len(cols) < n_periods: cols.append(c)
-
-            periods = []
-            for i in range(n_periods):
-                with cols[i]:
-                    default_idx = min(i, len(all_months_sorted) - 1)
-                    p = st.selectbox(f"Період {chr(65 + i)}", options=all_months_sorted,
-                        format_func=lambda x: pd.Period(x).strftime("%m.%Y"),
-                        index=default_idx, key=f"cmp_period_{i}")
-                    periods.append(p)
-
-            if len(set(periods)) < len(periods):
-                st.warning("⚠️ Оберіть різні періоди — є дублікати.")
-            else:
-                today_ym = today.strftime("%Y-%m")
-                any_current = today_ym in periods
-                cutoff_day = None
-                if any_current:
-                    cur_df = with_data(df[(df["month"] == today_ym) & (df["operation"] == "Тотал")])
-                    cur_df = cur_df[cur_df["date"] <= today]
-                    cutoff_day = min(int(cur_df["date"].max().day), today.day) if not cur_df.empty else today.day
-
-                def _apply_cutoff(frame, period_str, cutoff):
-                    if cutoff is None: return frame
-                    pd_days = pd.Period(period_str).days_in_month
-                    eff = min(cutoff, pd_days)
-                    return frame[frame["date"].dt.day <= eff]
-
-                def _eff_day(period_str, cutoff):
-                    if cutoff is None: return None
-                    return min(cutoff, pd.Period(period_str).days_in_month)
-
-                def _period_metrics(period_str, cutoff=None):
-                    mask = (df["month"] == period_str) & (df["operation"] == "Тотал")
-                    p_df = with_data(df[mask]); p_df = p_df[p_df["date"] <= today]
-                    if p_df.empty: return None
-                    p_df = _apply_cutoff(p_df, period_str, cutoff)
-                    if p_df.empty: return None
-                    daily = p_df.groupby("date")["value"].sum()
-                    s_true = float(p_df["sum_true"].sum()); s_false = float(p_df["sum_false"].sum())
-                    ratio = s_true + s_false
-                    return {"total": float(daily.sum()), "avg": float(daily.mean()) if not daily.empty else 0.0,
-                            "peak": float(daily.max()) if not daily.empty else 0.0, "days": int(len(daily)),
-                            "approval": (s_true / ratio * 100) if ratio > 0 else None}
-
-                labels = []
-                for p in periods:
-                    lbl = pd.Period(p).strftime("%m.%Y")
-                    eff = _eff_day(p, cutoff_day)
-                    if eff is not None: lbl += f" (до {eff:02d}.{pd.Period(p).month:02d})"
-                    labels.append(lbl)
-
-                if any_current and cutoff_day is not None:
-                    parts = [f"**{pd.Period(p).strftime('%m.%Y')}** до **{_eff_day(p, cutoff_day):02d}-го дня**" for p in periods]
-                    st.caption("⚖️ Один із періодів ще не завершено. Обрізано: " + ", ".join(parts) + ".")
-                else:
-                    st.caption("📊 Усі періоди завершені — порівняння повних місяців.")
-
-                metrics = [_period_metrics(p, cutoff_day) for p in periods]
-
-                if all(m is None for m in metrics):
-                    st.info("Жоден із вибраних періодів не має даних.")
-                elif n_periods == 2:
-                    ma, mb = metrics[0], metrics[1]
-                    if ma is None or mb is None:
-                        st.info("Один із періодів не має даних.")
-                    else:
-                        def _delta(a, b):
-                            if a is None or b is None or b == 0: return "—"
-                            return f"{(a - b) / b * 100:+.1f}%"
-                        label_a, label_b = labels[0], labels[1]
-                        comp_rows = [
-                            {"Метрика": "Всього", "A": f"{ma['total']:,.0f}", "B": f"{mb['total']:,.0f}",
-                             "Δ (A vs B)": _delta(ma['total'], mb['total'])},
-                            {"Метрика": "Середнє/день", "A": f"{ma['avg']:.0f}", "B": f"{mb['avg']:.0f}",
-                             "Δ (A vs B)": _delta(ma['avg'], mb['avg'])},
-                            {"Метрика": "Пік", "A": f"{ma['peak']:,.0f}", "B": f"{mb['peak']:,.0f}",
-                             "Δ (A vs B)": _delta(ma['peak'], mb['peak'])},
-                            {"Метрика": "Днів з даними", "A": f"{ma['days']}", "B": f"{mb['days']}", "Δ (A vs B)": "—"},
-                            {"Метрика": "Погодження, %",
-                             "A": f"{ma['approval']:.1f}%" if ma['approval'] is not None else "—",
-                             "B": f"{mb['approval']:.1f}%" if mb['approval'] is not None else "—",
-                             "Δ (A vs B)": _delta(ma['approval'], mb['approval'])
-                                if ma['approval'] is not None and mb['approval'] is not None else "—"},
-                        ]
-                        st.markdown(f"**A** = `{label_a}` &nbsp;·&nbsp; **B** = `{label_b}`")
-                        st.dataframe(pd.DataFrame(comp_rows), use_container_width=True, hide_index=True)
-                else:
-                    st.info("ℹ️ Дельта доступна лише при порівнянні **2 періодів**. Для 3+ — окремі таблиці метрик.")
-                    for row_start in range(0, n_periods, 3):
-                        row_indices = list(range(row_start, min(row_start + 3, n_periods)))
-                        row_cols = st.columns(len(row_indices))
-                        for col_idx, i in enumerate(row_indices):
-                            p = periods[i]; lbl = labels[i]; m = metrics[i]
-                            with row_cols[col_idx]:
-                                st.markdown(f"**{chr(65 + i)} · {lbl}**")
-                                if m is None: st.warning("Немає даних.")
-                                else:
-                                    compact = [
-                                        {"Метрика": "Всього", "Значення": f"{m['total']:,.0f}"},
-                                        {"Метрика": "Середнє/день", "Значення": f"{m['avg']:.0f}"},
-                                        {"Метрика": "Пік", "Значення": f"{m['peak']:,.0f}"},
-                                        {"Метрика": "Днів", "Значення": f"{m['days']}"},
-                                        {"Метрика": "Погодж., %", "Значення": f"{m['approval']:.1f}%" if m['approval'] is not None else "—"},
-                                    ]
-                                    st.dataframe(pd.DataFrame(compact), use_container_width=True, hide_index=True)
-
-                daily_data = []
-                for p, lbl, m in zip(periods, labels, metrics):
-                    if m is None: continue
-                    daily_df = with_data(df[(df["month"] == p) & (df["operation"] == "Тотал")])
-                    daily_df = daily_df[daily_df["date"] <= today]
-                    daily_df = _apply_cutoff(daily_df, p, cutoff_day)
-                    if daily_df.empty: continue
-                    agg = daily_df.groupby("date")["value"].sum().reset_index()
-                    agg["day"] = agg["date"].dt.day; agg["period"] = lbl
-                    daily_data.append(agg[["day", "value", "period"]])
-
-                if daily_data:
-                    st.subheader("📈 Порівняльна динаміка по днях місяця")
-                    compare_days = pd.concat(daily_data, ignore_index=True)
-                    fig_compare = px.line(compare_days, x="day", y="value", color="period", markers=True,
-                        labels={"day": "День місяця", "value": "Кількість", "period": "Період"},
-                        title="Порівняння по днях місяця (Тотал)")
-                    fig_compare.update_layout(height=420, margin=dict(l=10, r=10, t=40, b=10))
-                    st.plotly_chart(fig_compare, use_container_width=True)
-
-                ops_data_dict = {}
-                for p, lbl, m in zip(periods, labels, metrics):
-                    if m is None: continue
-                    ops_df = with_data(df[(df["month"] == p) & (df["operation"] != "Тотал")])
-                    ops_df = ops_df[ops_df["date"] <= today]
-                    ops_df = _apply_cutoff(ops_df, p, cutoff_day)
-                    ops_data_dict[lbl] = ops_df.groupby("operation")["value"].sum()
-
-                ops_compare = pd.DataFrame(ops_data_dict).fillna(0)
-                if not ops_compare.empty:
-                    st.subheader("📊 Порівняння по операціях")
-                    ops_long = ops_compare.reset_index().melt(id_vars="operation", var_name="Період", value_name="Кількість")
-                    fig_ops_cmp = px.bar(ops_long, x="operation", y="Кількість", color="Період", barmode="group",
-                        labels={"operation": "Операція", "Кількість": "Кількість"},
-                        title="Порівняння операцій між періодами")
-                    fig_ops_cmp.update_layout(height=420, margin=dict(l=10, r=10, t=20, b=10))
-                    st.plotly_chart(fig_ops_cmp, use_container_width=True)
-
-
-# ============================================================
-# Footer
-# ============================================================
-st.divider()
-with st.expander(f"📝 Останні зміни (останні {len(RECENT_CHANGES)})", expanded=False):
-    for change in RECENT_CHANGES:
-        st.markdown(f"- {change}")
-
-_build_parts = [f"**Build {APP_BUILD_NUMBER}**", f"{APP_BUILD_DATE} {APP_BUILD_TIME}"]
-if APP_COMMIT_HASH: _build_parts.append(f"`{APP_COMMIT_HASH}`")
-if APP_COMMIT_SUBJECT: _build_parts.append(f"_{APP_COMMIT_SUBJECT}_")
-st.caption(" · ".join(_build_parts))
