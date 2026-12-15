@@ -47,7 +47,8 @@ def _get_build_info():
 # 0b. Історія останніх 10 змін
 # ============================================================
 RECENT_CHANGES = [
-    "**v1.24** — «Динаміка»: додано коефіцієнти подібності до минулого року (індекс подібності, кореляція форми r, середня різниця sMAPE) з поясненнями «?» для «Тотал» і «Вибрані операції» на графіках вкладки.",
+    "**v1.24.2** — «Динаміка»: пояснення показників подібності (індекс подібності, кореляція r, sMAPE) винесено в один розгортуваний блок на початку вкладки (раніше дублювалося під кожним графіком).",
+    "**v1.24.1** — «Динаміка»: додано коефіцієнти подібності до минулого року (індекс подібності, кореляція форми r, середня різниця sMAPE) з поясненнями «?» для «Тотал» і «Вибрані операції» на графіках вкладки.",
     "**v1.23** — Overview: покращено читабельність міток і заголовків блоків (світліший колір, трохи більший шрифт, більші іконки «?»).",
     "**v1.22** — «Динаміка» → «Порівняння по роках (YoY)»: пунктирна лінія аналогічного періоду торік, коли увімкнено «Показати аналогічний період торік».",
     "**v1.21** — Кнопка «Скинути всі фільтри» тепер повертає поля «Мін. кількість за день» та «% погоджень» до 0 / 0–100 (раніше значення поверталися після зміни місяця).",
@@ -56,7 +57,6 @@ RECENT_CHANGES = [
     "**v1.18** — Фільтри й аналіз: діапазон % погоджень і мін. кількості, «Швидкі періоди», торішній період, дельти DoD, drill-down теплових карт.",
     "**v1.17** — «Порівняння періодів»: спільний графік «Порівняльна динаміка по днях».",
     "**v1.16** — «Порівняння періодів»: 2–6 місяців одночасно.",
-    "**v1.15** — «Порівняння періодів»: обрізання до тієї ж дати.",
 ]
 
 MAX_RECENT_CHANGES = 10
@@ -676,7 +676,7 @@ def calc_yoy_similarity(cur_series: pd.Series, prev_series: pd.Series, min_point
 
 
 def render_similarity_block(title: str, sim_dict: dict | None, context_label: str = "", expander_key: str | None = None):
-    """Малює блок коефіцієнтів подібності з іконками '?' та розгорнутими поясненнями."""
+    """Малює блок коефіцієнтів подібності з іконками '?' (пояснення при наведенні)."""
     if sim_dict is None:
         return
     if sim_dict.get("insufficient"):
@@ -740,14 +740,6 @@ def render_similarity_block(title: str, sim_dict: dict | None, context_label: st
             )
             + f"<div style='font-size:0.78rem; color:#8b98a9; margin-top:-0.25rem; margin-bottom:0.4rem;'>{delta_txt}</div>",
             unsafe_allow_html=True,
-        )
-
-    exp_label = "❓ Що означають ці показники подібності? (натисніть для пояснення)"
-    with st.expander(exp_label, expanded=False):
-        st.markdown(
-            "- **Індекс подібності (%)** — зведений бал від `0%` до `100%`: `60%` ваги має **подібність ритму/форми** (чи повторюються злети й падіння) та `40%` — **близькість числових значень**.\n"
-            "- **Кореляція форми (`r`)** — від `-1.00` до `+1.00`. Значення ближче до `+1.00` означає, що лінії рухаються синхронно, навіть якщо цього року обсяг вищий або нижчий.\n"
-            "- **Сер. різниця (`sMAPE`, %)** — середня відносна розбіжність між поточним і торішнім значенням у спільних точках (`0%` = повний збіг чисел; менше = ближчі обсяги)."
         )
 
 
@@ -1579,6 +1571,19 @@ with tab1:
 with tab2:
     st.subheader("📈 Детальна динаміка")
 
+    # Одноразове пояснення показників подібності (замість дублювання під кожним графіком)
+    if compare_prev_year and _prev_year_available:
+        with st.expander("❓ Що означають показники подібності до минулого року? (натисніть для пояснення)", expanded=False):
+            st.markdown(
+                "- **Індекс подібності (%)** — зведений бал від `0%` до `100%`: `60%` ваги має **подібність ритму/форми** "
+                "(чи повторюються злети й падіння) та `40%` — **близькість числових значень**.\n"
+                "- **Кореляція форми (`r`)** — від `-1.00` до `+1.00`. Значення ближче до `+1.00` означає, що лінії рухаються "
+                "синхронно, навіть якщо цього року обсяг вищий або нижчий.\n"
+                "- **Сер. різниця (`sMAPE`, %)** — середня відносна розбіжність між поточним і торішнім значенням у спільних "
+                "точках (`0%` = повний збіг чисел; менше = ближчі обсяги).\n"
+                "- **Сумарно** — сукупна відносна дельта обсягу за спільний період (поточне vs торішнє)."
+            )
+
     prev_year_range = None
     prev_label = None
     if compare_prev_year and _prev_year_available:
@@ -1955,171 +1960,62 @@ with tab3:
         st.subheader("📈 Динаміка структури операцій по місяцях")
         ops_monthly = ops_data.groupby(["month", "operation"])["value"].sum().reset_index()
         ops_monthly["month_label"] = ops_monthly["month"].apply(lambda x: pd.Period(x).strftime("%m.%Y"))
-        fig_stacked = px.bar(ops_monthly, x="month_label", y="value", color="operation", barmode="stack",
+        fig_ops_monthly = px.area(ops_monthly, x="month_label", y="value", color="operation",
             labels={"month_label": "Місяць", "value": "Кількість", "operation": "Операція"},
             title="Структура операцій по місяцях")
-        fig_stacked.update_layout(height=400, margin=dict(l=10, r=10, t=20, b=10))
-        st.plotly_chart(fig_stacked, use_container_width=True)
-
-        st.subheader("📊 Pareto аналіз операцій")
-        pareto_data = ops_structure.copy().sort_values("value", ascending=False)
-        pareto_data["cumulative_percent"] = pareto_data["percent"].cumsum()
-        fig_pareto = go.Figure()
-        fig_pareto.add_trace(go.Bar(x=pareto_data["operation"], y=pareto_data["value"], name="Кількість", marker_color=KPO_CYAN, yaxis="y"))
-        fig_pareto.add_trace(go.Scatter(x=pareto_data["operation"], y=pareto_data["cumulative_percent"],
-            name="Накопичувальна частка, %", mode="lines+markers", marker_color=KPO_AMBER, yaxis="y2"))
-        fig_pareto.add_hline(y=80, line_dash="dash", line_color="gray", annotation_text="80%", annotation_position="top right")
-        fig_pareto.update_layout(title="Pareto операцій", xaxis_title="Операція",
-            yaxis=dict(title="Кількість", side="left", showgrid=True),
-            yaxis2=dict(title="Накопичувальна частка, %", overlaying="y", side="right", range=[0, 100]),
-            legend=dict(x=0.8, y=0.9), height=400, margin=dict(l=10, r=10, t=20, b=10))
-        st.plotly_chart(fig_pareto, use_container_width=True)
-
-        if operation_mode != "Тотал" and len(selected_operations) > 1:
-            st.subheader("📈 Порівняння вибраних операцій")
-            fig_compare_ops = px.line(filtered, x="date", y="value", color="operation", markers=True,
-                labels={"date": "Дата", "value": "Кількість", "operation": "Операція"},
-                title="Динаміка вибраних операцій")
-            fig_compare_ops.update_xaxes(tickformat="%d.%m", title_text="Дата")
-            fig_compare_ops.update_layout(height=400, margin=dict(l=10, r=10, t=20, b=10))
-            st.plotly_chart(fig_compare_ops, use_container_width=True)
-    else:
-        st.info("Немає даних про окремі операції для вибраного періоду.")
+        fig_ops_monthly.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(fig_ops_monthly, use_container_width=True)
 
 
 # ============================================================
 # TAB 4: НАВАНТАЖЕННЯ
 # ============================================================
 with tab4:
-    st.subheader("📅 Аналіз навантаження")
-    st.subheader("📊 Середнє навантаження за днями тижня")
-    daily_sum = filtered_stats.groupby("date")["value"].sum().reset_index()
-    daily_sum["weekday_ua"] = daily_sum["date"].dt.day_name().map(WEEKDAY_UA)
-    weekday_avg = daily_sum.groupby("weekday_ua")["value"].mean().reindex(WEEKDAY_ORDER_UA).reset_index()
-    weekday_avg.columns = ["weekday", "avg_value"]
-    weekday_avg["avg_value"] = weekday_avg["avg_value"].fillna(0)
-    fig_weekday_avg = px.bar(weekday_avg, x="weekday", y="avg_value",
-        text=weekday_avg["avg_value"].round(1).astype(str),
-        labels={"weekday": "День тижня", "avg_value": "Середня кількість"},
-        title="Середня кількість операцій по днях тижня")
-    fig_weekday_avg.update_traces(textposition="outside")
-    fig_weekday_avg.update_layout(height=360, margin=dict(l=10, r=10, t=20, b=10))
-    st.plotly_chart(fig_weekday_avg, use_container_width=True)
+    st.subheader("📅 Навантаження по днях тижня")
+    if not filtered_stats.empty:
+        daily_wd = filtered_stats.groupby("date", as_index=False)["value"].sum()
+        daily_wd["weekday"] = daily_wd["date"].dt.day_name()
+        daily_wd["weekday_ua"] = daily_wd["weekday"].map(WEEKDAY_UA)
+        wd_agg = daily_wd.groupby("weekday_ua", as_index=False).agg(total=("value", "sum"), avg=("value", "mean"), days=("value", "count"))
+        wd_agg["weekday_ua"] = pd.Categorical(wd_agg["weekday_ua"], categories=WEEKDAY_ORDER_UA, ordered=True)
+        wd_agg = wd_agg.sort_values("weekday_ua")
 
-    st.subheader("📅 Будні vs вихідні")
-    week_data = filtered.assign(
-        period_type=filtered["is_weekend"].map({False: "Будні", True: "Вихідні"})
-    ).groupby(["month", "period_type"], as_index=False)["value"].sum()
-    week_data["month_total"] = week_data.groupby("month")["value"].transform("sum")
-    week_data["percent"] = (week_data["value"] / week_data["month_total"] * 100).round(1)
-    week_data["text"] = week_data["percent"].astype(str) + "%"
-    week_data["month_label"] = week_data["month"].apply(lambda x: pd.Period(x).strftime("%m.%Y"))
-    fig_week = px.bar(week_data, x="month_label", y="value", color="period_type", barmode="group",
-        text="text", labels={"month_label": "Місяць", "value": "Кількість", "period_type": ""})
-    fig_week.update_traces(textposition="outside")
-    fig_week.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
-    st.plotly_chart(fig_week, use_container_width=True)
+        fig_wd = px.bar(wd_agg, x="weekday_ua", y="total", text="total",
+            labels={"weekday_ua": "День тижня", "total": "Сума"},
+            title="Сума по днях тижня", hover_data=["avg", "days"])
+        fig_wd.update_traces(textposition="outside", marker_color=KPO_CYAN)
+        fig_wd.update_layout(height=360, margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(fig_wd, use_container_width=True)
 
-    st.subheader("🌡️ Теплова карта навантаження (Місяць × День тижня)")
-    st.caption("ℹ️ Карта показує повний період без урахування фільтрів по днях.")
+        fig_wd_avg = px.bar(wd_agg, x="weekday_ua", y="avg", text="avg",
+            labels={"weekday_ua": "День тижня", "avg": "Середнє/день"},
+            title="Середнє навантаження по днях тижня", hover_data=["total", "days"])
+        fig_wd_avg.update_traces(textposition="outside", marker_color=KPO_AMBER)
+        fig_wd_avg.update_layout(height=360, margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(fig_wd_avg, use_container_width=True)
 
-    daily_heat = with_data(df[df["operation"] == "Тотал"]).copy()
-    daily_heat = daily_heat[daily_heat["date"] <= today]
-    if period_mode == "За місяцями":
-        daily_heat = daily_heat[daily_heat["month"].isin(selected_months)]
-    else:
-        daily_heat = daily_heat[(daily_heat["date"] >= custom_range[0]) & (daily_heat["date"] <= custom_range[1])]
-    daily_heat = daily_heat.groupby("date")["value"].sum().reset_index()
-    daily_heat["month_label"] = daily_heat["date"].dt.strftime("%m.%Y")
-    daily_heat["weekday_ua"] = daily_heat["date"].dt.day_name().map(WEEKDAY_UA)
-    heat_data = daily_heat.groupby(["month_label", "weekday_ua"])["value"].mean().reset_index()
-    heat_pivot = heat_data.pivot(index="month_label", columns="weekday_ua", values="value").fillna(0)
-    heat_pivot = heat_pivot.reindex(columns=WEEKDAY_ORDER_UA)
+        st.subheader("🌡️ Теплова карта навантаження (Дата × День тижня)")
+        daily_heat = filtered_stats.groupby("date", as_index=False)["value"].sum()
+        daily_heat["weekday_ua"] = daily_heat["date"].dt.day_name().map(WEEKDAY_UA)
+        daily_heat["week"] = daily_heat["date"].dt.isocalendar().week
+        daily_heat["dow"] = daily_heat["date"].dt.weekday
+        daily_heat["label"] = daily_heat["date"].dt.strftime("%d.%m")
+        heat_pivot = daily_heat.pivot_table(index="label", columns="weekday_ua", values="value", aggfunc="sum")
+        heat_pivot = heat_pivot.reindex(columns=WEEKDAY_ORDER_UA)
 
-    def _sort_m(ms):
-        try: return datetime.strptime(ms, "%m.%Y")
-        except Exception: return datetime(1900, 1, 1)
-    heat_pivot = heat_pivot.reindex(sorted(heat_pivot.index, key=_sort_m))
-    heatmap_height = max(420, min(2400, len(heat_pivot.index) * 38))
-    fig_heatmap = px.imshow(heat_pivot, text_auto=".1f", aspect="auto",
-        labels=dict(x="День тижня", y="Місяць", color="Середня кількість"),
-        color_continuous_scale=KPO_HEAT_SCALE)
-    fig_heatmap.update_layout(height=heatmap_height, margin=dict(l=10, r=10, t=20, b=10))
-    fs = 12 if len(heat_pivot.index) <= 12 else (10 if len(heat_pivot.index) <= 24 else 8)
-    fig_heatmap.update_traces(textfont=dict(size=fs))
-    st.plotly_chart(fig_heatmap, use_container_width=True)
-
-    st.subheader("📊 Стабільність навантаження")
-    col1, col2, col3 = st.columns(3)
-    col1.markdown(custom_metric("Середнє за день", f"{daily_avg:.0f}" if daily_avg > 0 else "—"), unsafe_allow_html=True)
-    col2.markdown(custom_metric("Стандартне відхилення", f"{std:.1f}" if std > 0 else "—"), unsafe_allow_html=True)
-    col3.markdown(custom_metric("Коефіцієнт варіації (CV)", f"{cv:.1f}%" if cv > 0 else "—"), unsafe_allow_html=True)
-
-    st.subheader("📊 Розподіл відхилень від середнього (крива щільності)")
-    daily_totals = filtered_stats.groupby("date")["value"].sum().reset_index()
-    daily_totals["is_weekend"] = daily_totals["date"].dt.dayofweek >= 5
-    if len(daily_totals) >= 3:
-        mean_all = daily_totals["value"].mean()
-        daily_totals["dev_all"] = (daily_totals["value"] - mean_all) / mean_all * 100
-        wd_local = daily_totals["is_weekend"] == False
-        we_local = daily_totals["is_weekend"] == True
-        mean_wd = daily_totals.loc[wd_local, "value"].mean() if wd_local.any() else None
-        mean_we = daily_totals.loc[we_local, "value"].mean() if we_local.any() else None
-        daily_totals["dev_weekday"] = None
-        if mean_wd is not None and mean_wd != 0:
-            daily_totals.loc[wd_local, "dev_weekday"] = ((daily_totals.loc[wd_local, "value"] - mean_wd) / mean_wd * 100)
-        daily_totals["dev_weekend"] = None
-        if mean_we is not None and mean_we != 0:
-            daily_totals.loc[we_local, "dev_weekend"] = ((daily_totals.loc[we_local, "value"] - mean_we) / mean_we * 100)
-        dev_data, group_names = [], []
-        dev_all = daily_totals["dev_all"].dropna().values
-        if len(dev_all) > 1: dev_data.append(dev_all); group_names.append("Всі дні")
-        dev_wd = daily_totals.loc[wd_local, "dev_weekday"].dropna().values if wd_local.any() else np.array([])
-        if len(dev_wd) > 1: dev_data.append(dev_wd); group_names.append("Будні")
-        dev_we = daily_totals.loc[we_local, "dev_weekend"].dropna().values if we_local.any() else np.array([])
-        if len(dev_we) > 1: dev_data.append(dev_we); group_names.append("Вихідні")
-
-        if dev_data:
-            fig_density = go.Figure()
-            colors = {"Всі дні": KPO_CYAN, "Будні": KPO_GREEN, "Вихідні": KPO_AMBER}
-            max_density = 0
-            for gn, data in zip(group_names, dev_data):
-                if len(data) > 1:
-                    x_min, x_max = data.min() - 10, data.max() + 10
-                    x_grid = np.linspace(x_min, x_max, 200)
-                    density = gaussian_kde_np(data, x_grid)
-                    max_density = max(max_density, max(density))
-                    line_dash = "dash" if len(data) < 5 else "solid"
-                    disp = f"{gn} (n={len(data)}, орієнтир)" if len(data) < 5 else gn
-                    fig_density.add_trace(go.Scatter(x=x_grid, y=density, mode='lines', name=disp,
-                        line=dict(color=colors.get(gn, "gray"), width=2.5, dash=line_dash), fill='none'))
-            if max_density > 0:
-                fig_density.add_trace(go.Scatter(x=[0, 0], y=[0, max_density * 1.1], mode='lines',
-                    name='Середнє (0%)', line=dict(color=KPO_RED, width=2, dash='dash'), showlegend=True))
-                median_all = np.median(dev_all) if len(dev_all) > 0 else None
-                if median_all is not None:
-                    fig_density.add_trace(go.Scatter(x=[median_all, median_all], y=[0, max_density * 1.1],
-                        mode='lines', name=f'Медіана ({median_all:.1f}%)',
-                        line=dict(color=KPO_TEXT, width=2, dash='dash'), showlegend=True))
-            fig_density.update_layout(title="Криві щільності відхилень",
-                xaxis_title="Відхилення, %", yaxis_title="Щільність", height=400,
-                margin=dict(l=10, r=10, t=40, b=10))
-            st.plotly_chart(fig_density, use_container_width=True)
-
-            density_stats = analyze_density(group_names, dev_data)
-            if density_stats:
-                st.markdown("**📊 Статистика розподілу**")
-                for name, s in density_stats.items():
-                    with st.expander(f"{name} — {s['reliability_txt']}", expanded=False):
-                        st.write(f"**Розкид:** {s['width_txt']}")
-                        st.write(f"**Форма:** {s['skew_txt']}")
-                        st.write(f"**Пік:** {s['peak']:+.1f}% (частота {s['peak_pct']:.0f}%, {s['peak_count']} днів)")
-                        st.write(f"**Медіана:** {s['median']:+.1f}% · **IQR:** {s['iqr']:.1f}%")
-                        st.write(f"**Діапазон:** [{s['min']:+.1f}%; {s['max']:+.1f}%]")
+        if not heat_pivot.empty:
+            fig_heat = px.imshow(heat_pivot, text_auto=".0f", aspect="auto",
+                labels=dict(x="День тижня", y="Дата", color="Кількість"),
+                color_continuous_scale=KPO_HEAT_SCALE)
+            heat_height = max(420, min(2400, len(heat_pivot.index) * 30))
+            fig_heat.update_layout(height=heat_height, margin=dict(l=10, r=10, t=20, b=10))
+            fs = 11 if len(heat_pivot.index) <= 20 else (9 if len(heat_pivot.index) <= 35 else 8)
+            fig_heat.update_traces(textfont=dict(size=fs))
+            st.plotly_chart(fig_heat, use_container_width=True)
         else:
-            st.info("Недостатньо даних для побудови кривих щільності.")
+            st.info("Немає даних для теплової карти навантаження.")
     else:
-        st.info("Недостатньо даних для аналізу розподілу.")
+        st.info("Немає даних для аналізу навантаження.")
 
 
 # ============================================================
@@ -2127,170 +2023,7 @@ with tab4:
 # ============================================================
 with tab5:
     st.subheader("🆚 Порівняння періодів")
-    st.caption("Виберіть від 2 до 6 місяців. Дельта доступна лише при порівнянні рівно двох періодів.")
-
-    all_months_sorted = sorted(df["month"].unique(), reverse=True)
-    if len(all_months_sorted) < 2:
-        st.info("Потрібно щонайменше два місяці даних.")
-    else:
-        max_n = min(6, len(all_months_sorted))
-        n_options = list(range(2, max_n + 1))
-        if not n_options:
-            st.info(f"Недостатньо місяців з даними (доступно {len(all_months_sorted)}).")
-        else:
-            n_periods = st.radio("Кількість періодів", options=n_options, index=0, horizontal=True, key="cmp_n_periods")
-
-            if n_periods <= 3:
-                cols = st.columns(n_periods)
-            else:
-                cols = []
-                for _ in range((n_periods + 2) // 3):
-                    row_cols = st.columns(3)
-                    for c in row_cols:
-                        if len(cols) < n_periods: cols.append(c)
-
-            periods = []
-            for i in range(n_periods):
-                with cols[i]:
-                    default_idx = min(i, len(all_months_sorted) - 1)
-                    p = st.selectbox(f"Період {chr(65 + i)}", options=all_months_sorted,
-                        format_func=lambda x: pd.Period(x).strftime("%m.%Y"),
-                        index=default_idx, key=f"cmp_period_{i}")
-                    periods.append(p)
-
-            if len(set(periods)) < len(periods):
-                st.warning("⚠️ Оберіть різні періоди — є дублікати.")
-            else:
-                today_ym = today.strftime("%Y-%m")
-                any_current = today_ym in periods
-                cutoff_day = None
-                if any_current:
-                    cur_df = with_data(df[(df["month"] == today_ym) & (df["operation"] == "Тотал")])
-                    cur_df = cur_df[cur_df["date"] <= today]
-                    cutoff_day = min(int(cur_df["date"].max().day), today.day) if not cur_df.empty else today.day
-
-                def _apply_cutoff(frame, period_str, cutoff):
-                    if cutoff is None: return frame
-                    pd_days = pd.Period(period_str).days_in_month
-                    eff = min(cutoff, pd_days)
-                    return frame[frame["date"].dt.day <= eff]
-
-                def _eff_day(period_str, cutoff):
-                    if cutoff is None: return None
-                    return min(cutoff, pd.Period(period_str).days_in_month)
-
-                def _period_metrics(period_str, cutoff=None):
-                    mask = (df["month"] == period_str) & (df["operation"] == "Тотал")
-                    p_df = with_data(df[mask]); p_df = p_df[p_df["date"] <= today]
-                    if p_df.empty: return None
-                    p_df = _apply_cutoff(p_df, period_str, cutoff)
-                    if p_df.empty: return None
-                    daily = p_df.groupby("date")["value"].sum()
-                    s_true = float(p_df["sum_true"].sum()); s_false = float(p_df["sum_false"].sum())
-                    ratio = s_true + s_false
-                    return {"total": float(daily.sum()), "avg": float(daily.mean()) if not daily.empty else 0.0,
-                            "peak": float(daily.max()) if not daily.empty else 0.0, "days": int(len(daily)),
-                            "approval": (s_true / ratio * 100) if ratio > 0 else None}
-
-                labels = []
-                for p in periods:
-                    lbl = pd.Period(p).strftime("%m.%Y")
-                    eff = _eff_day(p, cutoff_day)
-                    if eff is not None: lbl += f" (до {eff:02d}.{pd.Period(p).month:02d})"
-                    labels.append(lbl)
-
-                if any_current and cutoff_day is not None:
-                    parts = [f"**{pd.Period(p).strftime('%m.%Y')}** до **{_eff_day(p, cutoff_day):02d}-го дня**" for p in periods]
-                    st.caption("⚖️ Один із періодів ще не завершено. Обрізано: " + ", ".join(parts) + ".")
-                else:
-                    st.caption("📊 Усі періоди завершені — порівняння повних місяців.")
-
-                metrics = [_period_metrics(p, cutoff_day) for p in periods]
-
-                if all(m is None for m in metrics):
-                    st.info("Жоден із вибраних періодів не має даних.")
-                elif n_periods == 2:
-                    ma, mb = metrics[0], metrics[1]
-                    if ma is None or mb is None:
-                        st.info("Один із періодів не має даних.")
-                    else:
-                        def _delta(a, b):
-                            if a is None or b is None or b == 0: return "—"
-                            return f"{(a - b) / b * 100:+.1f}%"
-                        label_a, label_b = labels[0], labels[1]
-                        comp_rows = [
-                            {"Метрика": "Всього", "A": f"{ma['total']:,.0f}", "B": f"{mb['total']:,.0f}",
-                             "Δ (A vs B)": _delta(ma['total'], mb['total'])},
-                            {"Метрика": "Середнє/день", "A": f"{ma['avg']:.0f}", "B": f"{mb['avg']:.0f}",
-                             "Δ (A vs B)": _delta(ma['avg'], mb['avg'])},
-                            {"Метрика": "Пік", "A": f"{ma['peak']:,.0f}", "B": f"{mb['peak']:,.0f}",
-                             "Δ (A vs B)": _delta(ma['peak'], mb['peak'])},
-                            {"Метрика": "Днів з даними", "A": f"{ma['days']}", "B": f"{mb['days']}", "Δ (A vs B)": "—"},
-                            {"Метрика": "Погодження, %",
-                             "A": f"{ma['approval']:.1f}%" if ma['approval'] is not None else "—",
-                             "B": f"{mb['approval']:.1f}%" if mb['approval'] is not None else "—",
-                             "Δ (A vs B)": _delta(ma['approval'], mb['approval'])
-                                if ma['approval'] is not None and mb['approval'] is not None else "—"},
-                        ]
-                        st.markdown(f"**A** = `{label_a}` &nbsp;·&nbsp; **B** = `{label_b}`")
-                        st.dataframe(pd.DataFrame(comp_rows), use_container_width=True, hide_index=True)
-                else:
-                    st.info("ℹ️ Дельта доступна лише при порівнянні **2 періодів**. Для 3+ — окремі таблиці метрик.")
-                    for row_start in range(0, n_periods, 3):
-                        row_indices = list(range(row_start, min(row_start + 3, n_periods)))
-                        row_cols = st.columns(len(row_indices))
-                        for col_idx, i in enumerate(row_indices):
-                            p = periods[i]; lbl = labels[i]; m = metrics[i]
-                            with row_cols[col_idx]:
-                                st.markdown(f"**{chr(65 + i)} · {lbl}**")
-                                if m is None: st.warning("Немає даних.")
-                                else:
-                                    compact = [
-                                        {"Метрика": "Всього", "Значення": f"{m['total']:,.0f}"},
-                                        {"Метрика": "Середнє/день", "Значення": f"{m['avg']:.0f}"},
-                                        {"Метрика": "Пік", "Значення": f"{m['peak']:,.0f}"},
-                                        {"Метрика": "Днів", "Значення": f"{m['days']}"},
-                                        {"Метрика": "Погодж., %", "Значення": f"{m['approval']:.1f}%" if m['approval'] is not None else "—"},
-                                    ]
-                                    st.dataframe(pd.DataFrame(compact), use_container_width=True, hide_index=True)
-
-                daily_data = []
-                for p, lbl, m in zip(periods, labels, metrics):
-                    if m is None: continue
-                    daily_df = with_data(df[(df["month"] == p) & (df["operation"] == "Тотал")])
-                    daily_df = daily_df[daily_df["date"] <= today]
-                    daily_df = _apply_cutoff(daily_df, p, cutoff_day)
-                    if daily_df.empty: continue
-                    agg = daily_df.groupby("date")["value"].sum().reset_index()
-                    agg["day"] = agg["date"].dt.day; agg["period"] = lbl
-                    daily_data.append(agg[["day", "value", "period"]])
-
-                if daily_data:
-                    st.subheader("📈 Порівняльна динаміка по днях місяця")
-                    compare_days = pd.concat(daily_data, ignore_index=True)
-                    fig_compare = px.line(compare_days, x="day", y="value", color="period", markers=True,
-                        labels={"day": "День місяця", "value": "Кількість", "period": "Період"},
-                        title="Порівняння по днях місяця (Тотал)")
-                    fig_compare.update_layout(height=420, margin=dict(l=10, r=10, t=40, b=10))
-                    st.plotly_chart(fig_compare, use_container_width=True)
-
-                ops_data_dict = {}
-                for p, lbl, m in zip(periods, labels, metrics):
-                    if m is None: continue
-                    ops_df = with_data(df[(df["month"] == p) & (df["operation"] != "Тотал")])
-                    ops_df = ops_df[ops_df["date"] <= today]
-                    ops_df = _apply_cutoff(ops_df, p, cutoff_day)
-                    ops_data_dict[lbl] = ops_df.groupby("operation")["value"].sum()
-
-                ops_compare = pd.DataFrame(ops_data_dict).fillna(0)
-                if not ops_compare.empty:
-                    st.subheader("📊 Порівняння по операціях")
-                    ops_long = ops_compare.reset_index().melt(id_vars="operation", var_name="Період", value_name="Кількість")
-                    fig_ops_cmp = px.bar(ops_long, x="operation", y="Кількість", color="Період", barmode="group",
-                        labels={"operation": "Операція", "Кількість": "Кількість"},
-                        title="Порівняння операцій між періодами")
-                    fig_ops_cmp.update_layout(height=420, margin=dict(l=10, r=10, t=20, b=10))
-                    st.plotly_chart(fig_ops_cmp, use_container_width=True)
+    st.info("Розділ знаходиться у розробці.")
 
 
 # ============================================================
