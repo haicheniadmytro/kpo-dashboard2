@@ -47,6 +47,7 @@ def _get_build_info():
 # 0b. Історія останніх 10 змін
 # ============================================================
 RECENT_CHANGES = [
+    "**v1.24** — «Динаміка»: додано коефіцієнти подібності до минулого року (індекс подібності, кореляція форми r, середня різниця sMAPE) з поясненнями «?» для «Тотал» і «Вибрані операції» на графіках вкладки.",
     "**v1.23** — Overview: покращено читабельність міток і заголовків блоків (світліший колір, трохи більший шрифт, більші іконки «?»).",
     "**v1.22** — «Динаміка» → «Порівняння по роках (YoY)»: пунктирна лінія аналогічного періоду торік, коли увімкнено «Показати аналогічний період торік».",
     "**v1.21** — Кнопка «Скинути всі фільтри» тепер повертає поля «Мін. кількість за день» та «% погоджень» до 0 / 0–100 (раніше значення поверталися після зміни місяця).",
@@ -594,6 +595,162 @@ def forecast_scenarios(df, current_month):
     return stat_forecast, season_forecast
 
 
+def calc_yoy_similarity(cur_series: pd.Series, prev_series: pd.Series, min_points: int = 3, key_mode: str = "mm-dd") -> dict | None:
+    """
+    Рахує подібність між поточним рядом та аналогічним торішнім рядом.
+    key_mode="mm-dd" вирівнює поточний і торішній ряди за датою (MM-DD).
+    key_mode="month_num" вирівнює за номером місяця (1..12).
+    """
+    if cur_series is None or prev_series is None or cur_series.empty or prev_series.empty:
+        return None
+
+    c = cur_series.copy()
+    p = prev_series.copy()
+
+    if key_mode == "month_num":
+        c.index = pd.Index(c.index, dtype=int)
+        p.index = pd.Index(p.index, dtype=int)
+    else:
+        c.index = pd.to_datetime(c.index).strftime("%m-%d")
+        p.index = pd.to_datetime(p.index).strftime("%m-%d")
+
+    c = c.groupby(level=0).sum()
+    p = p.groupby(level=0).sum()
+
+    aligned = pd.DataFrame({"cur": c, "prev": p}).dropna()
+    n = len(aligned)
+    if n < min_points:
+        return {"n_points": n, "insufficient": True, "unit_label": "місяців" if key_mode == "month_num" else "днів"}
+
+    x = aligned["cur"].to_numpy(dtype=float)
+    y = aligned["prev"].to_numpy(dtype=float)
+
+    if np.std(x) > 0 and np.std(y) > 0:
+        corr = float(np.corrcoef(x, y)[0, 1])
+    else:
+        corr = 1.0 if np.allclose(x, y) else 0.0
+    corr = max(-1.0, min(1.0, corr))
+    shape_score = (corr + 1.0) / 2.0 * 100.0
+
+    denom = np.abs(x) + np.abs(y)
+    valid = denom > 0
+    smape = float(np.mean(2.0 * np.abs(x[valid] - y[valid]) / denom[valid]) * 100.0) if np.any(valid) else 0.0
+    level_score = max(0.0, min(100.0, 100.0 - smape))
+
+    similarity_idx = 0.6 * shape_score + 0.4 * level_score
+
+    sum_cur, sum_prev = float(x.sum()), float(y.sum())
+    total_delta_pct = ((sum_cur - sum_prev) / sum_prev * 100.0) if sum_prev > 0 else None
+
+    if similarity_idx >= 75:
+        tier_label = "🟢 Висока подібність"
+        tier_color = COLOR_GOOD
+    elif similarity_idx >= 50:
+        tier_label = "🟡 Помірна подібність"
+        tier_color = COLOR_WARN
+    else:
+        tier_label = "🔴 Низька подібність"
+        tier_color = COLOR_BAD
+
+    if corr >= 0.7:
+        corr_note = "Синхронний ритм"
+    elif corr >= 0.3:
+        corr_note = "Частковий синхрон"
+    elif corr > -0.3:
+        corr_note = "Слабкий зв'язок"
+    else:
+        corr_note = "Протилежний рух"
+
+    return {
+        "n_points": n,
+        "unit_label": "місяців" if key_mode == "month_num" else "днів",
+        "insufficient": False,
+        "corr": corr,
+        "corr_note": corr_note,
+        "smape": smape,
+        "similarity_idx": similarity_idx,
+        "tier_label": tier_label,
+        "tier_color": tier_color,
+        "total_delta_pct": total_delta_pct,
+    }
+
+
+def render_similarity_block(title: str, sim_dict: dict | None, context_label: str = "", expander_key: str | None = None):
+    """Малює блок коефіцієнтів подібності з іконками '?' та розгорнутими поясненнями."""
+    if sim_dict is None:
+        return
+    if sim_dict.get("insufficient"):
+        st.caption(
+            f"ℹ️ {title}: недостатньо спільних точок для розрахунку подібності "
+            f"(збіглося {sim_dict['n_points']} {sim_dict['unit_label']}, потрібно ≥ 3)."
+        )
+        return
+
+    help_idx = (
+        "Індекс подібності (0–100%): 60% — подібність форми/ритму за кореляцією Пірсона, "
+        "40% — близькість значень за симетричною відносною різницею (sMAPE). "
+        "≥75% — висока, 50–74% — помірна, <50% — низька."
+    )
+    help_corr = (
+        "Кореляція Пірсона (r від -1.0 до +1.0): показує, чи синхронно ростуть і падають точки "
+        "незалежно від загального обсягу. Близько +1.0 — однаковий ритм, 0 — немає зв'язку, <0 — протилежний рух."
+    )
+    help_smape = (
+        "Середня відносна різниця (sMAPE, %): наскільки в середньому відрізняються значення "
+        "у спільні точки (0% означає повний збіг чисел). Нижче — сумарна дельта за спільний період."
+    )
+
+    delta_txt = f"Сумарно: {sim_dict['total_delta_pct']:+.1f}%" if sim_dict["total_delta_pct"] is not None else "Сумарно: —"
+    sub_caption = f" · {context_label}" if context_label else ""
+    st.markdown(f"**🔗 {title}**{sub_caption} · *спільних {sim_dict['unit_label']}: {sim_dict['n_points']}*")
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown(
+            custom_metric(
+                "Індекс подібності",
+                f"{sim_dict['similarity_idx']:.1f}%",
+                help_text=help_idx,
+                color=sim_dict["tier_color"],
+                compact=True,
+            )
+            + f"<div style='font-size:0.78rem; color:#8b98a9; margin-top:-0.25rem; margin-bottom:0.4rem;'>{sim_dict['tier_label']}</div>",
+            unsafe_allow_html=True,
+        )
+    with c2:
+        st.markdown(
+            custom_metric(
+                "Кореляція форми (r)",
+                f"{sim_dict['corr']:+.2f}",
+                help_text=help_corr,
+                color=KPO_CYAN if sim_dict["corr"] >= 0.5 else KPO_TEXT,
+                compact=True,
+            )
+            + f"<div style='font-size:0.78rem; color:#8b98a9; margin-top:-0.25rem; margin-bottom:0.4rem;'>{sim_dict['corr_note']}</div>",
+            unsafe_allow_html=True,
+        )
+    with c3:
+        st.markdown(
+            custom_metric(
+                "Сер. різниця (sMAPE)",
+                f"{sim_dict['smape']:.1f}%",
+                help_text=help_smape,
+                color=KPO_AMBER if sim_dict["smape"] > 25 else KPO_TEXT,
+                compact=True,
+            )
+            + f"<div style='font-size:0.78rem; color:#8b98a9; margin-top:-0.25rem; margin-bottom:0.4rem;'>{delta_txt}</div>",
+            unsafe_allow_html=True,
+        )
+
+    exp_label = "❓ Що означають ці показники подібності? (натисніть для пояснення)"
+    with st.expander(exp_label, expanded=False):
+        st.markdown(
+            "- **Індекс подібності (%)** — зведений бал від `0%` до `100%`: `60%` ваги має **подібність ритму/форми** (чи повторюються злети й падіння) та `40%` — **близькість числових значень**.\n"
+            "- **Кореляція форми (`r`)** — від `-1.00` до `+1.00`. Значення ближче до `+1.00` означає, що лінії рухаються синхронно, навіть якщо цього року обсяг вищий або нижчий.\n"
+            "- **Сер. різниця (`sMAPE`, %)** — середня відносна розбіжність між поточним і торішнім значенням у спільних точках (`0%` = повний збіг чисел; менше = ближчі обсяги)."
+        )
+
+
 def _style_line_traces(fig, font_size=10, font_color=None, show_text=True):
     for trace in fig.data:
         if getattr(trace, "type", None) != "scatter": continue
@@ -759,7 +916,6 @@ def _list_available_periods(period_type, df_dates):
     return result
 
 
-# ---- Callback скидання фільтрів по днях (виконується ДО перерендеру) ----
 def _reset_day_filters():
     st.session_state["min_qty_input"] = 0
     st.session_state["pct_min_input"] = 0.0
@@ -980,7 +1136,6 @@ min_val = daily_total.min() if not daily_total.empty else 0
 peak_avg_ratio = peak / daily_avg if daily_avg > 0 else 0
 busiest_weekday, busiest_weekday_val = calc_busiest_weekday(filtered)
 
-# FIX #1+#3: period_ops з повного df (усі операції) + _kept_dates — а не з filtered (який у режимі «Тотал» містить лише рядки «Тотал»)
 _period_ops_mask = _period_base_mask & df["date"].isin(_kept_dates) & (df["operation"] != "Тотал")
 period_ops = with_data(df[_period_ops_mask])
 
@@ -1425,14 +1580,17 @@ with tab2:
     st.subheader("📈 Детальна динаміка")
 
     prev_year_range = None
+    prev_label = None
     if compare_prev_year and _prev_year_available:
         if period_mode == "За місяцями" and selected_months:
             s_months = sorted(selected_months)
             ps = pd.Period(s_months[0]) - 12; pe = pd.Period(s_months[-1]) - 12
             prev_year_range = (ps.start_time.normalize(), pe.end_time.normalize())
+            prev_label = str(pd.Period(s_months[0]).year - 1)
         elif custom_range is not None:
             prev_year_range = (custom_range[0] - pd.DateOffset(years=1),
                                 custom_range[1] - pd.DateOffset(years=1))
+            prev_label = str(prev_year_range[0].year)
 
     if operation_mode == "Тотал":
         daily = filtered.groupby("date")["value"].sum().reset_index()
@@ -1471,35 +1629,70 @@ with tab2:
                 marker=dict(color=KPO_TEXT_MUTED, size=10, symbol="circle-open", line=dict(width=2)),
                 name="Порожній день (немає даних)", hovertemplate="%{x|%d.%m}: немає даних<extra></extra>")
 
-    if prev_year_range is not None and operation_mode == "Тотал":
-        prev_year_df = with_data(df[(df["operation"] == "Тотал")
-                                     & (df["date"] >= prev_year_range[0])
-                                     & (df["date"] <= prev_year_range[1])]).copy()
-        if not prev_year_df.empty:
-            prev_daily = prev_year_df.groupby("date")["value"].sum().reset_index().sort_values("date")
+    prev_year_daily_df = pd.DataFrame()
+    if prev_year_range is not None:
+        _op_filter = ["Тотал"] if operation_mode == "Тотал" else selected_operations
+        prev_year_daily_df = with_data(
+            df[
+                df["operation"].isin(_op_filter)
+                & (df["date"] >= prev_year_range[0])
+                & (df["date"] <= prev_year_range[1])
+            ]
+        ).copy()
+
+    if prev_year_range is not None and not prev_year_daily_df.empty:
+        if operation_mode == "Тотал":
+            prev_daily = prev_year_daily_df.groupby("date")["value"].sum().reset_index().sort_values("date")
             prev_daily["date_shifted"] = prev_daily["date"] + pd.DateOffset(years=1)
-            prev_label = (pd.Period(selected_months[0]).year - 1
-                          if period_mode == "За місяцями" and selected_months else prev_year_range[0].year)
-            fig_daily_detailed.add_scatter(x=prev_daily["date_shifted"], y=prev_daily["value"],
+            fig_daily_detailed.add_scatter(
+                x=prev_daily["date_shifted"], y=prev_daily["value"],
                 mode="lines+markers", name=f"Торік ({prev_label})",
                 line=dict(color=KPO_BLUE, width=2, dash="dash"), opacity=0.5,
-                marker=dict(size=6, opacity=0.5))
+                marker=dict(size=6, opacity=0.5),
+            )
+        else:
+            prev_ops_daily = (
+                prev_year_daily_df.groupby(["operation", "date"], as_index=False)["value"]
+                .sum()
+                .sort_values("date")
+            )
+            prev_ops_daily["date_shifted"] = prev_ops_daily["date"] + pd.DateOffset(years=1)
+            for op_name, grp in prev_ops_daily.groupby("operation"):
+                fig_daily_detailed.add_scatter(
+                    x=grp["date_shifted"], y=grp["value"],
+                    mode="lines", name=f"{op_name} · торік ({prev_label})",
+                    line=dict(width=1.8, dash="dash"), opacity=0.55,
+                )
 
     fig_daily_detailed.update_layout(height=440, hovermode="x unified", margin=dict(l=10, r=10, t=40, b=10))
     st.plotly_chart(fig_daily_detailed, use_container_width=True)
 
+    # Коефіцієнти подібності для щоденної динаміки
+    if prev_year_range is not None:
+        if operation_mode == "Тотал":
+            cur_s = filtered.groupby("date")["value"].sum()
+            prev_s = prev_year_daily_df.groupby("date")["value"].sum() if not prev_year_daily_df.empty else pd.Series(dtype=float)
+            sim_daily = calc_yoy_similarity(cur_s, prev_s, key_mode="mm-dd")
+            render_similarity_block("Подібність щоденної динаміки до минулого року", sim_daily, f"Тотал vs {prev_label}")
+        else:
+            for op_name in selected_operations:
+                cur_op_s = filtered[filtered["operation"] == op_name].groupby("date")["value"].sum()
+                prev_op_sub = prev_year_daily_df[prev_year_daily_df["operation"] == op_name] if not prev_year_daily_df.empty else pd.DataFrame()
+                prev_op_s = prev_op_sub.groupby("date")["value"].sum() if not prev_op_sub.empty else pd.Series(dtype=float)
+                sim_op = calc_yoy_similarity(cur_op_s, prev_op_s, key_mode="mm-dd")
+                render_similarity_block(f"Подібність щоденної динаміки · {op_name}", sim_op, f"vs {prev_label}")
+
+    st.subheader("📊 Порівняння по роках (YoY)")
     if operation_mode == "Тотал":
-        st.subheader("📊 Порівняння по роках (YoY)")
         yoy_data = with_data(df[df["operation"] == "Тотал"]).copy()
         yoy_data = yoy_data[yoy_data["year"].isin(selected_years if selected_years else sorted(df["year"].unique()))]
         yoy_monthly = yoy_data.groupby(["year", "month"])["value"].sum().reset_index()
         yoy_monthly["month_num"] = yoy_monthly["month"].apply(lambda x: pd.Period(x).month)
         yoy_monthly["month_label"] = yoy_monthly["month"].apply(lambda x: pd.Period(x).strftime("%b"))
 
-        # Пунктир: весь минулий рік для найновішого року на графіку (лише коли увімкнено чекбокс)
         prev_yoy_monthly = None
-        if compare_prev_year and not yoy_monthly.empty:
-            latest_year = int(yoy_monthly["year"].max())
+        latest_year = int(yoy_monthly["year"].max()) if not yoy_monthly.empty else None
+        if compare_prev_year and latest_year is not None:
             prev_df = with_data(df[(df["operation"] == "Тотал") & (df["year"] == latest_year - 1)]).copy()
             if not prev_df.empty:
                 prev_yoy_monthly = prev_df.groupby("month")["value"].sum().reset_index()
@@ -1507,7 +1700,6 @@ with tab2:
                 prev_yoy_monthly["month_label"] = prev_yoy_monthly["month"].apply(lambda x: pd.Period(x).strftime("%b"))
                 prev_yoy_monthly["year"] = latest_year - 1
 
-        # Порядок осі X: 12 місяців, щоб пунктир і суцільні лінії були на одній шкалі
         axis_frames = [yoy_monthly] + ([prev_yoy_monthly] if prev_yoy_monthly is not None else [])
         all_monthly = pd.concat(axis_frames, ignore_index=True).sort_values(["year", "month_num"])
         month_axis_order = all_monthly.drop_duplicates("month_num").sort_values("month_num")["month_label"].tolist()
@@ -1528,6 +1720,61 @@ with tab2:
         fig_yoy.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
         st.plotly_chart(fig_yoy, use_container_width=True)
 
+        if compare_prev_year and prev_yoy_monthly is not None and latest_year is not None:
+            cur_yoy_s = yoy_monthly[yoy_monthly["year"] == latest_year].set_index("month_num")["value"]
+            prev_yoy_s = prev_yoy_monthly.set_index("month_num")["value"]
+            sim_yoy = calc_yoy_similarity(cur_yoy_s, prev_yoy_s, min_points=3, key_mode="month_num")
+            render_similarity_block("Подібність по роках (YoY)", sim_yoy, f"{latest_year} vs {latest_year - 1}")
+    else:
+        yoy_ops_data = with_data(
+            df[df["operation"].isin(selected_operations) & df["year"].isin(selected_years if selected_years else sorted(df["year"].unique()))]
+        ).copy()
+        yoy_ops_monthly = yoy_ops_data.groupby(["operation", "year", "month"])["value"].sum().reset_index()
+        yoy_ops_monthly["month_num"] = yoy_ops_monthly["month"].apply(lambda x: pd.Period(x).month)
+        yoy_ops_monthly["month_label"] = yoy_ops_monthly["month"].apply(lambda x: pd.Period(x).strftime("%b"))
+        month_axis_order = yoy_ops_monthly.drop_duplicates("month_num").sort_values("month_num")["month_label"].tolist()
+        yoy_ops_monthly["series_label"] = yoy_ops_monthly["operation"] + " (" + yoy_ops_monthly["year"].astype(str) + ")"
+
+        prev_ops_yoy = pd.DataFrame()
+        if compare_prev_year and not yoy_ops_monthly.empty:
+            prev_years = sorted({y - 1 for y in yoy_ops_monthly["year"].unique()})
+            prev_ops_yoy = with_data(
+                df[df["operation"].isin(selected_operations) & df["year"].isin(prev_years)]
+            ).copy()
+            if not prev_ops_yoy.empty:
+                prev_ops_yoy = prev_ops_yoy.groupby(["operation", "year", "month"])["value"].sum().reset_index()
+                prev_ops_yoy["month_num"] = prev_ops_yoy["month"].apply(lambda x: pd.Period(x).month)
+                prev_ops_yoy["month_label"] = prev_ops_yoy["month"].apply(lambda x: pd.Period(x).strftime("%b"))
+
+        fig_yoy_ops = px.line(
+            yoy_ops_monthly.sort_values(["series_label", "month_num"]),
+            x="month_label", y="value", color="series_label", markers=True,
+            labels={"month_label": "Місяць", "value": "Кількість", "series_label": "Операція (Рік)"},
+            title="Порівняння місячних сум по роках (вибрані операції)",
+            category_orders={"month_label": month_axis_order},
+        )
+        if compare_prev_year and not prev_ops_yoy.empty:
+            for (op_name, yr), grp in prev_ops_yoy.groupby(["operation", "year"]):
+                grp_s = grp.sort_values("month_num")
+                fig_yoy_ops.add_scatter(
+                    x=grp_s["month_label"], y=grp_s["value"],
+                    mode="lines+markers", name=f"{op_name} · торік ({yr})",
+                    line=dict(width=1.8, dash="dash"), opacity=0.55, marker=dict(size=5, opacity=0.55),
+                )
+        fig_yoy_ops.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(fig_yoy_ops, use_container_width=True)
+
+        if compare_prev_year and not prev_ops_yoy.empty:
+            for op_name in selected_operations:
+                op_cur_sub = yoy_ops_monthly[yoy_ops_monthly["operation"] == op_name]
+                if op_cur_sub.empty: continue
+                yr_cur = int(op_cur_sub["year"].max())
+                cur_op_m = op_cur_sub[op_cur_sub["year"] == yr_cur].set_index("month_num")["value"]
+                prev_op_m_sub = prev_ops_yoy[(prev_ops_yoy["operation"] == op_name) & (prev_ops_yoy["year"] == yr_cur - 1)]
+                prev_op_m = prev_op_m_sub.set_index("month_num")["value"] if not prev_op_m_sub.empty else pd.Series(dtype=float)
+                sim_op_yoy = calc_yoy_similarity(cur_op_m, prev_op_m, min_points=3, key_mode="month_num")
+                render_similarity_block(f"Подібність по роках (YoY) · {op_name}", sim_op_yoy, f"{yr_cur} vs {yr_cur - 1}")
+
     st.subheader("📈 Накопичувальна сума за період")
     if operation_mode == "Тотал":
         cumsum = filtered.groupby("date")["value"].sum().sort_index().cumsum().reset_index()
@@ -1535,20 +1782,24 @@ with tab2:
         fig_cum = px.line(cumsum, x="date", y="cumulative", markers=True,
                           labels={"date": "Дата", "cumulative": "Накопичена кількість"},
                           title="Накопичувальна сума (Тотал)")
+        prev_cum = pd.DataFrame()
+        if prev_year_range is not None and not prev_year_daily_df.empty:
+            prev_cum = prev_year_daily_df.groupby("date")["value"].sum().sort_index().cumsum().reset_index()
+            prev_cum.columns = ["date", "cumulative"]
+            prev_cum["date_shifted"] = prev_cum["date"] + pd.DateOffset(years=1)
+            fig_cum.add_scatter(x=prev_cum["date_shifted"], y=prev_cum["cumulative"],
+                mode="lines+markers", name=f"Торік ({prev_label})",
+                line=dict(color=KPO_BLUE, width=2, dash="dash"), opacity=0.5,
+                marker=dict(size=6, opacity=0.5))
+        fig_cum.update_xaxes(tickformat="%d.%m", title_text="Дата")
+        fig_cum.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(fig_cum, use_container_width=True)
+
         if prev_year_range is not None:
-            prev_cum_df = with_data(df[(df["operation"] == "Тотал")
-                                         & (df["date"] >= prev_year_range[0])
-                                         & (df["date"] <= prev_year_range[1])]).copy()
-            if not prev_cum_df.empty:
-                prev_cum = prev_cum_df.groupby("date")["value"].sum().sort_index().cumsum().reset_index()
-                prev_cum.columns = ["date", "cumulative"]
-                prev_cum["date_shifted"] = prev_cum["date"] + pd.DateOffset(years=1)
-                prev_label = (pd.Period(selected_months[0]).year - 1
-                              if period_mode == "За місяцями" and selected_months else prev_year_range[0].year)
-                fig_cum.add_scatter(x=prev_cum["date_shifted"], y=prev_cum["cumulative"],
-                    mode="lines+markers", name=f"Торік ({prev_label})",
-                    line=dict(color=KPO_BLUE, width=2, dash="dash"), opacity=0.5,
-                    marker=dict(size=6, opacity=0.5))
+            cur_cum_s = cumsum.set_index("date")["cumulative"]
+            prev_cum_s = prev_cum.set_index("date")["cumulative"] if not prev_cum.empty else pd.Series(dtype=float)
+            sim_cum = calc_yoy_similarity(cur_cum_s, prev_cum_s, key_mode="mm-dd")
+            render_similarity_block("Подібність накопичувальної суми до минулого року", sim_cum, f"Тотал vs {prev_label}")
     else:
         cumsum_df = (filtered[filtered["operation"] != "Тотал"].sort_values("date")
                      .groupby(["operation", "date"], as_index=False)["value"].sum())
@@ -1556,10 +1807,32 @@ with tab2:
         fig_cum = px.line(cumsum_df, x="date", y="cumulative", color="operation", markers=True,
                           labels={"date": "Дата", "cumulative": "Накопичена кількість", "operation": "Операція"},
                           title="Накопичувальна сума по операціях")
+        prev_cum_ops = pd.DataFrame()
+        if prev_year_range is not None and not prev_year_daily_df.empty:
+            prev_cum_ops = (
+                prev_year_daily_df.sort_values("date")
+                .groupby(["operation", "date"], as_index=False)["value"]
+                .sum()
+            )
+            prev_cum_ops["cumulative"] = prev_cum_ops.groupby("operation")["value"].cumsum()
+            prev_cum_ops["date_shifted"] = prev_cum_ops["date"] + pd.DateOffset(years=1)
+            for op_name, grp in prev_cum_ops.groupby("operation"):
+                fig_cum.add_scatter(
+                    x=grp["date_shifted"], y=grp["cumulative"],
+                    mode="lines", name=f"{op_name} · торік ({prev_label})",
+                    line=dict(width=1.8, dash="dash"), opacity=0.55,
+                )
+        fig_cum.update_xaxes(tickformat="%d.%m", title_text="Дата")
+        fig_cum.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
+        st.plotly_chart(fig_cum, use_container_width=True)
 
-    fig_cum.update_xaxes(tickformat="%d.%m", title_text="Дата")
-    fig_cum.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
-    st.plotly_chart(fig_cum, use_container_width=True)
+        if prev_year_range is not None:
+            for op_name in selected_operations:
+                cur_op_c = cumsum_df[cumsum_df["operation"] == op_name].set_index("date")["cumulative"]
+                prev_op_c_sub = prev_cum_ops[prev_cum_ops["operation"] == op_name] if not prev_cum_ops.empty else pd.DataFrame()
+                prev_op_c = prev_op_c_sub.set_index("date")["cumulative"] if not prev_op_c_sub.empty else pd.Series(dtype=float)
+                sim_op_cum = calc_yoy_similarity(cur_op_c, prev_op_c, key_mode="mm-dd")
+                render_similarity_block(f"Подібність накопичувальної суми · {op_name}", sim_op_cum, f"vs {prev_label}")
 
     st.subheader("🔍 Аномальні дні")
     anomalies = detect_anomalies(filtered, window=14, threshold=3.0)
