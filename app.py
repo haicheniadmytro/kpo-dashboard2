@@ -5,6 +5,7 @@ import os
 import subprocess
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+from typing import TypedDict
 
 import gspread
 import numpy as np
@@ -19,6 +20,7 @@ from google.oauth2.service_account import Credentials
 # ============================================================
 # 0. Build info
 # ============================================================
+@st.cache_data
 def _get_build_info():
     app_dir = os.path.dirname(os.path.abspath(__file__))
     app_file = os.path.abspath(__file__)
@@ -47,6 +49,7 @@ def _get_build_info():
 # 0b. Історія останніх 10 змін
 # ============================================================
 RECENT_CHANGES = [
+    "**v1.25** — Виправлення логіки YoY та визначення днів без даних; оптимізація розрахунків; додано деталізацію аномалій і перевірку точності прогнозів.",
     "**v1.24.2** — «Динаміка»: пояснення показників подібності (індекс подібності, кореляція r, sMAPE) винесено в один розгортуваний блок на початку вкладки (раніше дублювалося під кожним графіком).",
     "**v1.24.1** — «Динаміка»: додано коефіцієнти подібності до минулого року (індекс подібності, кореляція форми r, середня різниця sMAPE) з поясненнями «?» для «Тотал» і «Вибрані операції» на графіках вкладки.",
     "**v1.23** — Overview: покращено читабельність міток і заголовків блоків (світліший колір, трохи більший шрифт, більші іконки «?»).",
@@ -133,6 +136,70 @@ logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
+class StatisticalForecast(TypedDict):
+    base: float
+    min: float | None
+    max: float | None
+    avg_daily: float
+    std_daily: float
+    fact: float
+    days_passed: int
+    total_days: int
+    remaining_days: int
+    n_days: int
+    range_available: bool
+
+
+class SeasonalForecast(TypedDict):
+    base: float
+    min: float
+    max: float
+    seasonality_factor: float
+    fact: float
+    days_passed: int
+    total_days: int
+    remaining_days: int
+    prev_fact_sum: float
+    prev_remaining_sum: float
+    forecast_remaining: float
+    has_prev_year: bool
+    prev_period: str
+    range_available: bool
+
+
+class DensityStatistics(TypedDict):
+    n: int
+    std: float
+    median: float
+    q25: float
+    q75: float
+    iqr: float
+    skew: float | None
+    peak: float
+    peak_pct: float
+    peak_count: int
+    width_key: str
+    width_txt: str
+    skew_txt: str
+    reliability: str
+    reliability_txt: str
+    min: float
+    max: float
+
+
+class SimilarityResult(TypedDict, total=False):
+    n_points: int
+    unit_label: str
+    insufficient: bool
+    corr: float
+    corr_note: str
+    smape: float
+    similarity_idx: float
+    tier_label: str
+    tier_color: str
+    total_delta_pct: float | None
+
+
 # ============================================================
 # 5. Часові
 # ============================================================
@@ -156,31 +223,50 @@ _CHAR_FIXES = {
 }
 
 
-def is_empty_cell(value):
+def is_empty_cell(value: object) -> bool:
     if value is None: return True
     if isinstance(value, bool): return False
     return str(value).strip() == ""
 
 
-def normalize_operation(value):
+def normalize_operation(value: object) -> str:
     if not isinstance(value, str): return ""
     for bad, good in _CHAR_FIXES.items():
         value = value.replace(bad, good)
     return " ".join(value.strip().split())
 
 
-def as_number(value):
+def as_number(value: object) -> tuple[float, bool]:
     if is_empty_cell(value): return 0.0, True
     val_str = str(value)
     for bad, good in _CHAR_FIXES.items():
         val_str = val_str.replace(bad, good)
     val_str = val_str.replace(" ", "").replace("'", "")
-    match = re.search(r"-?\d+(?:[.,]\d+)?", val_str)
-    if not match:
+    # Normalize common locale formats, e.g. 1 234,5 / 1,234.5 / 1.234,5.
+    if "." in val_str and "," in val_str:
+        if val_str.rfind(",") > val_str.rfind("."):
+            val_str = val_str.replace(".", "").replace(",", ".")
+        else:
+            val_str = val_str.replace(",", "")
+    elif "," in val_str:
+        if re.fullmatch(r"-?\d{1,3}(?:,\d{3})+", val_str):
+            val_str = val_str.replace(",", "")
+        else:
+            val_str = val_str.replace(",", ".")
+    elif val_str.count(".") > 1 and re.fullmatch(r"-?\d{1,3}(?:\.\d{3})+", val_str):
+        val_str = val_str.replace(".", "")
+
+    # Parse the whole cell. Searching for a numeric fragment could turn
+    # text such as "Помилка 12" into a seemingly valid value of 12.
+    if not re.fullmatch(r"-?\d+(?:\.\d+)?", val_str):
         logger.warning(f"Не вдалося розпізнати число в '{val_str}'")
         return 0.0, False
     try:
-        return float(match.group(0).replace(",", ".")), True
+        number = float(val_str)
+        if not np.isfinite(number):
+            logger.warning(f"Некоректне числове значення '{val_str}'")
+            return 0.0, False
+        return number, True
     except ValueError:
         logger.warning(f"Не вдалося перетворити '{val_str}' на число")
         return 0.0, False
@@ -440,7 +526,7 @@ def load_data():
 # ============================================================
 # 8. Хелпери
 # ============================================================
-def with_data(df):
+def with_data(df: pd.DataFrame) -> pd.DataFrame:
     if "has_data" not in df.columns: return df
     return df[df["has_data"]]
 
@@ -462,17 +548,24 @@ def calc_busiest_operation(df):
     return total_by_op.idxmax(), total_by_op.max()
 
 
-def calc_stability(df, daily_avg):
-    daily = with_data(df).groupby("date")["value"].sum()
-    if daily.empty: return 0, 0, "Немає даних"
-    std = daily.std(); cv = (std / daily_avg * 100) if daily_avg > 0 else 0
+def calc_stability(df, daily_avg: float, daily_values: pd.Series | None = None):
+    # Pass a pre-aggregated daily series when it is already available.
+    if daily_values is None:
+        if df is None or df.empty:
+            daily = pd.Series(dtype=float)
+        else:
+            daily = with_data(df).groupby("date")["value"].sum()
+    else:
+        daily = pd.to_numeric(daily_values, errors="coerce").dropna()
+    if daily.empty: return 0.0, 0.0, "Немає даних"
+    std = float(daily.std()); cv = (std / daily_avg * 100) if daily_avg > 0 else 0.0
     if cv < 15: interp = "🟢 Низька варіативність (≤15%)"
     elif cv < 30: interp = "🟡 Середня варіативність (15-30%)"
     else: interp = "🔴 Висока варіативність (>30%)"
     return std, cv, interp
 
 
-def detect_anomalies(df, window=14, threshold=3.0):
+def detect_anomalies(df: pd.DataFrame, window: int = 14, threshold: float = 3.0) -> pd.DataFrame:
     df = with_data(df)
     if df.empty: return pd.DataFrame()
     daily = df.groupby("date")["value"].sum().reset_index().sort_values("date")
@@ -494,19 +587,33 @@ def detect_anomalies(df, window=14, threshold=3.0):
 
 
 def gaussian_kde_np(data, x_grid, bandwidth=None):
-    data = np.asarray(data, dtype=float); data = data[np.isfinite(data)]
+    data = np.asarray(data, dtype=float)
+    data = data[np.isfinite(data)]
+    x_grid = np.asarray(x_grid, dtype=float)
     n = len(data)
-    if n == 0: return np.zeros_like(x_grid)
-    std = np.std(data)
-    if std == 0: bandwidth = 1.0
-    elif bandwidth is None: bandwidth = 1.06 * std * n ** (-0.2)
-    x_grid = np.asarray(x_grid)
-    u = (x_grid[:, None] - data[None, :]) / bandwidth
-    kernel = np.exp(-0.5 * u * u)
-    return kernel.sum(axis=1) / (n * bandwidth * np.sqrt(2 * np.pi))
+    if n == 0:
+        return np.zeros_like(x_grid)
+
+    std = float(np.std(data))
+    if std == 0:
+        bandwidth = 1.0
+    elif bandwidth is None:
+        bandwidth = 1.06 * std * n ** (-0.2)
+    if bandwidth is None or not np.isfinite(bandwidth) or bandwidth <= 0:
+        raise ValueError("bandwidth має бути додатним скінченним числом")
+
+    # Chunk the grid to cap peak memory for unusually long histories.
+    result = np.empty_like(x_grid, dtype=float)
+    chunk_size = max(1, min(len(x_grid), 1_000_000 // max(n, 1)))
+    scale = n * bandwidth * np.sqrt(2 * np.pi)
+    for start in range(0, len(x_grid), chunk_size):
+        stop = min(start + chunk_size, len(x_grid))
+        u = (x_grid[start:stop, None] - data[None, :]) / bandwidth
+        result[start:stop] = np.exp(-0.5 * u * u).sum(axis=1) / scale
+    return result
 
 
-def analyze_density(group_names, dev_data):
+def analyze_density(group_names: list[str], dev_data: list[np.ndarray]) -> dict[str, DensityStatistics]:
     stats = {}
     for name, data in zip(group_names, dev_data):
         if data is None: continue
@@ -546,10 +653,22 @@ def analyze_density(group_names, dev_data):
     return stats
 
 
-def forecast_scenarios(df, current_month):
+def forecast_scenarios(df: pd.DataFrame, current_month: str, as_of=None) -> tuple[StatisticalForecast | None, SeasonalForecast | None]:
     if df.empty or current_month not in df["month"].values: return None, None
-    current_period = pd.Period(current_month); today = now_kyiv()
-    if today.year != current_period.year or today.month != current_period.month: return None, None
+    current_period = pd.Period(current_month)
+    # Normal dashboard forecasts remain limited to the current month.
+    # Historical months are evaluated only when an explicit backtest date is supplied.
+    if as_of is None:
+        today = now_kyiv()
+        if today.year != current_period.year or today.month != current_period.month:
+            return None, None
+    else:
+        today = pd.Timestamp(as_of)
+    if today.tzinfo is not None:
+        today = today.tz_localize(None)
+    today = today.normalize()
+    if today < current_period.start_time.normalize():
+        return None, None
     month_data = with_data(df[df["month"] == current_month])
     if not month_data.empty: month_data = month_data[month_data["date"] <= today]
     if month_data.empty: return None, None
@@ -595,6 +714,134 @@ def forecast_scenarios(df, current_month):
     return stat_forecast, season_forecast
 
 
+def backtest_forecasts(
+    data: pd.DataFrame,
+    lookback_months: int = 12,
+    checkpoint_days: tuple[int, ...] = (5, 10, 15, 20, 25),
+    as_of=None,
+) -> pd.DataFrame:
+    """Evaluate statistical and seasonal forecasts on completed historical months.
+
+    Each simulated forecast sees only data dated on or before its checkpoint.
+    The supplied frame must already be scoped to one target (Total or one operation).
+    """
+    if data.empty:
+        return pd.DataFrame()
+
+    today = pd.Timestamp(as_of) if as_of is not None else now_kyiv()
+    if today.tzinfo is not None:
+        today = today.tz_localize(None)
+    today = today.normalize()
+    current_month = today.strftime("%Y-%m")
+
+    available_months = sorted(
+        month for month in data["month"].dropna().unique()
+        if str(month) < current_month
+    )[-lookback_months:]
+    rows = []
+
+    for month in available_months:
+        period = pd.Period(month, freq="M")
+        month_fact = with_data(data[data["month"] == str(period)])
+        month_fact = month_fact[month_fact["date"] <= period.end_time.normalize()]
+        if month_fact.empty:
+            continue
+        actual_total = float(month_fact["value"].sum())
+        if not np.isfinite(actual_total):
+            continue
+
+        for checkpoint in checkpoint_days:
+            if checkpoint >= period.days_in_month:
+                continue
+            cutoff = pd.Timestamp(year=period.year, month=period.month, day=checkpoint)
+            statistical, seasonal = forecast_scenarios(data, str(period), as_of=cutoff)
+
+            for model_name, forecast in (("Статистичний", statistical), ("Сезонний", seasonal)):
+                if forecast is None or forecast.get("base") is None:
+                    continue
+                if forecast.get("days_passed", 0) < checkpoint:
+                    continue
+                predicted = float(forecast["base"])
+                denominator = abs(predicted) + abs(actual_total)
+                smape_value = (
+                    2 * abs(predicted - actual_total) / denominator * 100
+                    if denominator > 0 else 0.0
+                )
+                rows.append({
+                    "month": str(period),
+                    "checkpoint_day": checkpoint,
+                    "model": model_name,
+                    "forecast": predicted,
+                    "actual": actual_total,
+                    "abs_error": abs(predicted - actual_total),
+                    "smape": smape_value,
+                    "bias": predicted - actual_total,
+                })
+
+    return pd.DataFrame(rows)
+
+
+def explain_anomaly_operations(
+    operations_df: pd.DataFrame,
+    anomaly_date: pd.Timestamp,
+    window_days: int = 14,
+) -> pd.DataFrame:
+    """Show each operation's deviation from its local median around an anomaly.
+
+    This is a statistical decomposition, not proof of a causal explanation.
+    """
+    if operations_df.empty:
+        return pd.DataFrame()
+
+    target_date = pd.Timestamp(anomaly_date).normalize()
+    source = with_data(operations_df)
+    source = source[source["operation"] != "Тотал"].copy()
+    if source.empty:
+        return pd.DataFrame()
+
+    lower = target_date - pd.Timedelta(days=window_days)
+    upper = target_date + pd.Timedelta(days=window_days)
+    local = source[(source["date"] >= lower) & (source["date"] <= upper)]
+    day_rows = local[local["date"] == target_date]
+    if day_rows.empty:
+        return pd.DataFrame()
+
+    results = []
+    for operation, operation_rows in local.groupby("operation"):
+        actual_rows = operation_rows[operation_rows["date"] == target_date]
+        if actual_rows.empty:
+            continue
+        actual = float(actual_rows["value"].sum())
+        baseline_values = operation_rows.loc[operation_rows["date"] != target_date, "value"]
+        if baseline_values.empty:
+            baseline = np.nan
+            baseline_n = 0
+        else:
+            baseline = float(baseline_values.median())
+            baseline_n = int(len(baseline_values))
+        delta = actual - baseline if np.isfinite(baseline) else np.nan
+        delta_pct = (delta / baseline * 100) if np.isfinite(baseline) and baseline != 0 else np.nan
+        results.append({
+            "operation": operation,
+            "actual": actual,
+            "baseline": baseline,
+            "delta": delta,
+            "delta_pct": delta_pct,
+            "baseline_n": baseline_n,
+        })
+
+    result = pd.DataFrame(results)
+    if result.empty:
+        return result
+    result["abs_delta"] = result["delta"].abs()
+    total_abs_delta = result["abs_delta"].sum(skipna=True)
+    result["abs_contribution_pct"] = (
+        result["abs_delta"] / total_abs_delta * 100
+        if total_abs_delta > 0 else 0.0
+    )
+    return result.sort_values("abs_delta", ascending=False, na_position="last")
+
+
 def _style_line_traces(fig, font_size=10, font_color=None, show_text=True):
     for trace in fig.data:
         if getattr(trace, "type", None) != "scatter": continue
@@ -609,7 +856,7 @@ def _style_line_traces(fig, font_size=10, font_color=None, show_text=True):
             logger.warning(f"Не вдалося стилізувати text-мітки: {exc}")
 
 
-def calc_yoy_similarity(cur_series: pd.Series, prev_series: pd.Series, min_points: int = 3, key_mode: str = "mm-dd") -> dict | None:
+def calc_yoy_similarity(cur_series: pd.Series, prev_series: pd.Series, min_points: int = 3, key_mode: str = "mm-dd") -> SimilarityResult | None:
     """
     Рахує подібність між поточним рядом та аналогічним торішнім рядом.
     key_mode="mm-dd" вирівнює поточний і торішній ряди за датою (MM-DD).
@@ -689,7 +936,7 @@ def calc_yoy_similarity(cur_series: pd.Series, prev_series: pd.Series, min_point
     }
 
 
-def render_similarity_block(title: str, sim_dict: dict | None, context_label: str = "", expander_key: str | None = None):
+def render_similarity_block(title: str, sim_dict: SimilarityResult | None, context_label: str = "", expander_key: str | None = None):
     """Малює блок коефіцієнтів подібності з іконками '?' (пояснення при наведенні)."""
     if sim_dict is None:
         return
@@ -1074,12 +1321,42 @@ else:
 filtered = filtered[filtered["date"] <= today]
 _period_base_mask &= df["date"] <= today
 
-if filtered.empty:
-    st.info("📭 **Даних ще немає** за вибраний період. Можливо, для поточного місяця ще не внесено жодного дня.")
+# Calendar days belonging to the selected period(s), including leading/trailing
+# days that may not yet have values in Google Sheets.
+if period_mode == "За місяцями":
+    _date_values = set()
+    for month_value in selected_months:
+        month_period = pd.Period(month_value, freq="M")
+        month_start = month_period.start_time.normalize()
+        month_end = min(month_period.end_time.normalize(), today)
+        if month_start <= month_end:
+            _date_values.update(pd.date_range(month_start, month_end, freq="D"))
+    _selected_period_dates = pd.DatetimeIndex(sorted(_date_values))
+elif custom_range is not None and custom_range[0] <= min(custom_range[1], today):
+    _selected_period_dates = pd.date_range(
+        custom_range[0], min(custom_range[1], today), freq="D"
+    )
+else:
+    _selected_period_dates = pd.DatetimeIndex([])
+
+# Check actual source data before applying quantity / approval filters.
+period_data = with_data(filtered)
+if period_data.empty:
+    if operation_mode == "Тотал":
+        st.info("📭 **За вибраний період ще немає внесених даних.**")
+    else:
+        st.info("📭 **За вибраний період немає внесених даних для вибраних операцій.**")
     st.stop()
 
+_dates_with_data_before_day_filters = set(period_data["date"].dropna())
 
-def _apply_day_filters(frame):
+
+def _apply_day_filters(
+    frame: pd.DataFrame,
+    min_qty_value: int,
+    pct_min_value: float,
+    pct_max_value: float,
+) -> tuple[pd.DataFrame, int, int, set[pd.Timestamp]]:
     frame = frame.copy()
     if frame.empty: return frame, 0, 0, set()
     daily_agg = frame.groupby("date", as_index=False).agg(
@@ -1089,13 +1366,13 @@ def _apply_day_filters(frame):
     daily_agg["day_total"] = daily_agg["sum_true"] + daily_agg["sum_false"]
     daily_agg["day_pct"] = np.where(daily_agg["day_total"] > 0,
                                      daily_agg["sum_true"] / daily_agg["day_total"] * 100, 0.0)
-    pass_qty = daily_agg["value"] >= min_qty
-    pass_pct = (daily_agg["day_pct"] >= pct_min - 1e-9) & (daily_agg["day_pct"] <= pct_max + 1e-9)
+    pass_qty = daily_agg["value"] >= min_qty_value
+    pass_pct = (daily_agg["day_pct"] >= pct_min_value - 1e-9) & (daily_agg["day_pct"] <= pct_max_value + 1e-9)
     keep_dates = set(daily_agg.loc[pass_qty & pass_pct, "date"])
     return frame[frame["date"].isin(keep_dates)], len(keep_dates), len(daily_agg), keep_dates
 
 
-filtered, _kept_days, _total_days, _kept_dates = _apply_day_filters(filtered)
+filtered, _kept_days, _total_days, _kept_dates = _apply_day_filters(filtered, min_qty, pct_min, pct_max)
 
 if not filtered.empty:
     st.sidebar.caption(f"📊 Показано {_kept_days} з {_total_days} днів у динаміці")
@@ -1113,30 +1390,64 @@ if filtered_stats.empty:
 # ============================================================
 # 12. Метрики
 # ============================================================
-daily_total = filtered_stats.groupby("date")["value"].sum()
-total_value = daily_total.sum()
-daily_avg = daily_total.mean() if not daily_total.empty else 0
+# Aggregate once by day and reuse the result for daily KPIs, weekdays,
+# weekends and stability calculations.
+daily_metrics = filtered_stats.groupby("date", as_index=False).agg(
+    value=("value", "sum"),
+    sum_true=("sum_true", "sum"),
+    sum_false=("sum_false", "sum"),
+    weekday=("weekday", "first"),
+    is_weekend=("is_weekend", "first"),
+)
+daily_total = daily_metrics.set_index("date")["value"]
+total_value = float(daily_total.sum()) if not daily_total.empty else 0.0
+daily_avg = float(daily_total.mean()) if not daily_total.empty else 0.0
 
-weekday_mask = filtered_stats["is_weekend"] == False
-weekend_mask = filtered_stats["is_weekend"] == True
-daily_avg_weekday = filtered_stats[weekday_mask].groupby("date")["value"].sum().mean() if weekday_mask.any() else None
-daily_avg_weekend = filtered_stats[weekend_mask].groupby("date")["value"].sum().mean() if weekend_mask.any() else None
+weekday_daily = daily_metrics.loc[~daily_metrics["is_weekend"], "value"]
+weekend_daily = daily_metrics.loc[daily_metrics["is_weekend"], "value"]
+daily_avg_weekday = float(weekday_daily.mean()) if not weekday_daily.empty else None
+daily_avg_weekend = float(weekend_daily.mean()) if not weekend_daily.empty else None
 
-peak = daily_total.max() if not daily_total.empty else 0
+peak = float(daily_total.max()) if not daily_total.empty else 0.0
 peak_date = daily_total.idxmax() if not daily_total.empty else None
-min_val = daily_total.min() if not daily_total.empty else 0
-peak_avg_ratio = peak / daily_avg if daily_avg > 0 else 0
-busiest_weekday, busiest_weekday_val = calc_busiest_weekday(filtered)
+min_val = float(daily_total.min()) if not daily_total.empty else 0.0
+peak_avg_ratio = peak / daily_avg if daily_avg > 0 else 0.0
+
+weekday_avg = daily_metrics.groupby("weekday")["value"].mean() if not daily_metrics.empty else pd.Series(dtype=float)
+busiest_weekday = weekday_avg.idxmax() if not weekday_avg.empty else None
+busiest_weekday_val = float(weekday_avg.max()) if not weekday_avg.empty else None
 
 _period_ops_mask = _period_base_mask & df["date"].isin(_kept_dates) & (df["operation"] != "Тотал")
 period_ops = with_data(df[_period_ops_mask])
 
-if operation_mode == "Тотал": _busiest_source = period_ops
-elif not period_ops.empty: _busiest_source = period_ops[period_ops["operation"].isin(selected_operations)]
-else: _busiest_source = period_ops
-busiest_op, busiest_op_val = calc_busiest_operation(_busiest_source)
+# One operation-level aggregation feeds both the leader KPI and approval table.
+if not period_ops.empty:
+    operation_agg = period_ops.groupby("operation", as_index=False).agg(
+        value=("value", "sum"),
+        sum_true=("sum_true", "sum"),
+        sum_false=("sum_false", "sum"),
+    )
+    operation_agg["total"] = operation_agg["sum_true"] + operation_agg["sum_false"]
+    approval_by_op = operation_agg[operation_agg["total"] > 0].copy()
+    approval_by_op["approval_rate"] = (
+        approval_by_op["sum_true"] / approval_by_op["total"] * 100
+    ).round(1)
+    approval_by_op = approval_by_op.sort_values("approval_rate", ascending=False)
 
-std, cv, cv_interp = calc_stability(filtered, daily_avg)
+    busiest_source_agg = operation_agg
+    if operation_mode != "Тотал":
+        busiest_source_agg = operation_agg[operation_agg["operation"].isin(selected_operations)]
+    if busiest_source_agg.empty:
+        busiest_op, busiest_op_val = None, None
+    else:
+        busiest_row = busiest_source_agg.loc[busiest_source_agg["value"].idxmax()]
+        busiest_op, busiest_op_val = str(busiest_row["operation"]), float(busiest_row["value"])
+else:
+    operation_agg = pd.DataFrame(columns=["operation", "value", "sum_true", "sum_false", "total"])
+    approval_by_op = pd.DataFrame(columns=["operation", "sum_true", "sum_false", "total", "approval_rate"])
+    busiest_op, busiest_op_val = None, None
+
+std, cv, cv_interp = calc_stability(filtered, daily_avg, daily_metrics["value"])
 
 if not filtered_stats.empty:
     sum_true_total = float(filtered_stats["sum_true"].sum())
@@ -1148,15 +1459,6 @@ if not filtered_stats.empty:
 else:
     sum_true_total = sum_false_total = 0.0
     approval_rate_val = 0; approval_rate_str = "—"; approval_rate_available = False
-
-approval_by_op = pd.DataFrame(columns=["operation", "sum_true", "sum_false", "total", "approval_rate"])
-if not period_ops.empty:
-    approval_by_op = period_ops.groupby("operation", as_index=False)[["sum_true", "sum_false"]].sum()
-    approval_by_op["total"] = approval_by_op["sum_true"] + approval_by_op["sum_false"]
-    approval_by_op = approval_by_op[approval_by_op["total"] > 0].copy()
-    approval_by_op["approval_rate"] = (approval_by_op["sum_true"] / approval_by_op["total"] * 100).round(1)
-    approval_by_op = approval_by_op.sort_values("approval_rate", ascending=False)
-
 
 # ============================================================
 # 12b. MoM/YoY
@@ -1367,10 +1669,14 @@ with tab1:
     total_weekday_val = float(filtered_stats[weekday_mask]["value"].sum()) if len(filtered_stats) else 0.0
     total_weekend_val = float(filtered_stats[weekend_mask]["value"].sum()) if len(filtered_stats) else 0.0
 
-    filtered_wd = filtered[filtered["is_weekend"] == False]
-    filtered_we = filtered[filtered["is_weekend"] == True]
-    cv_wd = calc_stability(filtered_wd, daily_avg_weekday)[1] if daily_avg_weekday and daily_avg_weekday > 0 else 0.0
-    cv_we = calc_stability(filtered_we, daily_avg_weekend)[1] if daily_avg_weekend and daily_avg_weekend > 0 else 0.0
+    cv_wd = (
+        calc_stability(None, daily_avg_weekday, weekday_daily)[1]
+        if daily_avg_weekday is not None and daily_avg_weekday > 0 else 0.0
+    )
+    cv_we = (
+        calc_stability(None, daily_avg_weekend, weekend_daily)[1]
+        if daily_avg_weekend is not None and daily_avg_weekend > 0 else 0.0
+    )
 
     wd_stats = filtered_stats[filtered_stats["is_weekend"] == False]
     sum_true_wd = float(wd_stats["sum_true"].sum()) if not wd_stats.empty else 0.0
@@ -1491,22 +1797,84 @@ with tab1:
                     st.write(f"**Загальний прогноз:** {season_forecast['base']:,.0f}")
                 forecast_cards("Сезон.", season_forecast, help_base="факт + залишок × коеф.",
                                 help_min="факт + 0.9 × прогноз", help_max="факт + 1.1 × прогноз")
-        else: st.info("Прогноз недоступний: немає фактичних даних за поточний місяць.")
+        elif selected_months[0] != today.strftime("%Y-%m"):
+            st.info("Поточний прогноз доступний лише для поточного місяця. Нижче можна перевірити точність прогнозів на історичних періодах.")
+        else:
+            st.info("Прогноз недоступний: немає фактичних даних за поточний місяць.")
+
+        with st.expander("🎯 Перевірка точності прогнозів на історичних місяцях", expanded=False):
+            backtest_data = backtest_forecasts(
+                df[df["operation"] == forecast_target],
+                lookback_months=12,
+                checkpoint_days=(5, 10, 15, 20, 25),
+            )
+            if backtest_data.empty:
+                st.info(
+                    "Недостатньо завершених історичних місяців для перевірки прогнозів. "
+                    "Для сезонного прогнозу також потрібні дані за відповідні місяці попереднього року."
+                )
+            else:
+                backtest_summary = backtest_data.groupby("model", as_index=False).agg(
+                    tests=("smape", "count"),
+                    mae=("abs_error", "mean"),
+                    smape=("smape", "mean"),
+                    bias=("bias", "mean"),
+                )
+                backtest_summary = backtest_summary.rename(columns={
+                    "model": "Модель", "tests": "Кількість перевірок",
+                    "mae": "MAE", "smape": "sMAPE, %", "bias": "Середнє зміщення"
+                })
+                st.caption(
+                    "Перевіряються до 12 останніх завершених місяців. Для кожного місяця "
+                    "імітується прогноз станом на 5, 10, 15, 20 та 25 число; майбутні дані "
+                    "цього місяця не використовуються. Точність залежить від повноти "
+                    "історичних даних. Додатне зміщення означає завищення прогнозу."
+                )
+                st.dataframe(
+                    backtest_summary.round({"MAE": 1, "sMAPE, %": 1, "Середнє зміщення": 1}),
+                    use_container_width=True, hide_index=True
+                )
+                checkpoint_summary = backtest_data.groupby(
+                    ["model", "checkpoint_day"], as_index=False
+                ).agg(
+                    tests=("smape", "count"),
+                    mae=("abs_error", "mean"),
+                    smape=("smape", "mean"),
+                ).rename(columns={
+                    "model": "Модель", "checkpoint_day": "Прогноз на день",
+                    "tests": "Кількість перевірок", "mae": "MAE", "smape": "sMAPE, %"
+                })
+                st.markdown("**Точність залежно від дня місяця**")
+                st.dataframe(
+                    checkpoint_summary.round({"MAE": 1, "sMAPE, %": 1}),
+                    use_container_width=True, hide_index=True
+                )
+                with st.expander("Детальні результати перевірок"):
+                    details = backtest_data.rename(columns={
+                        "month": "Місяць", "checkpoint_day": "День прогнозу",
+                        "model": "Модель", "forecast": "Прогноз", "actual": "Факт",
+                        "abs_error": "Абсолютна помилка", "smape": "sMAPE, %", "bias": "Зміщення"
+                    })
+                    st.dataframe(details.round(1), use_container_width=True, hide_index=True)
 
     st.divider()
     st.subheader("📈 Динаміка за період")
-    daily = filtered.groupby("date", as_index=False).agg(
-        value=("value", "sum"), sum_true=("sum_true", "sum"), sum_false=("sum_false", "sum"))
-    daily = daily.sort_values("date").reset_index(drop=True)
+    daily = (
+        daily_metrics[["date", "value", "sum_true", "sum_false"]]
+        .copy()
+        .sort_values("date")
+        .reset_index(drop=True)
+    )
 
-    if operation_mode == "Тотал":
-        monthly_lookup_agg = (df[df["operation"] == "Тотал"]
-                              .assign(month_key=lambda d: d["date"].dt.strftime("%Y-%m"))
-                              .groupby("month_key")["value"].sum().to_dict())
-    else:
-        monthly_lookup_agg = (df[df["operation"].isin(selected_operations)]
-                              .assign(month_key=lambda d: d["date"].dt.strftime("%Y-%m"))
-                              .groupby("month_key")["value"].sum().to_dict())
+    # Reuse the already-built (month, operation) lookup instead of another DataFrame groupby.
+    monthly_lookup_agg = {}
+    for (month_key, operation_key), month_value in _monthly_lookup_full.items():
+        if operation_mode == "Тотал":
+            include_operation = operation_key == "Тотал"
+        else:
+            include_operation = operation_key in selected_operations
+        if include_operation:
+            monthly_lookup_agg[month_key] = monthly_lookup_agg.get(month_key, 0.0) + float(month_value)
 
     daily["month_key"] = daily["date"].dt.strftime("%Y-%m")
     daily["month_total"] = daily["month_key"].map(monthly_lookup_agg).fillna(0)
@@ -1584,17 +1952,25 @@ with tab2:
             )
 
     prev_year_range = None
+    prev_year_months = None
     prev_label = None
     if compare_prev_year and _prev_year_available:
         if period_mode == "За місяцями" and selected_months:
-            s_months = sorted(selected_months)
-            ps = pd.Period(s_months[0]) - 12; pe = pd.Period(s_months[-1]) - 12
-            prev_year_range = (ps.start_time.normalize(), pe.end_time.normalize())
-            prev_label = str(pd.Period(s_months[0]).year - 1)
+            prev_year_months = {str(pd.Period(month) - 12) for month in selected_months}
+            first_prev = min(pd.Period(month) for month in prev_year_months)
+            last_prev = max(pd.Period(month) for month in prev_year_months)
+            prev_year_range = (first_prev.start_time.normalize(), last_prev.end_time.normalize())
+            prev_year_values = sorted({pd.Period(month).year for month in prev_year_months})
+            prev_label = (
+                str(prev_year_values[0]) if len(prev_year_values) == 1
+                else f"{prev_year_values[0]}–{prev_year_values[-1]}"
+            )
         elif custom_range is not None:
             prev_year_range = (custom_range[0] - pd.DateOffset(years=1),
                                 custom_range[1] - pd.DateOffset(years=1))
             prev_label = str(prev_year_range[0].year)
+
+    anomalies = detect_anomalies(filtered, window=14, threshold=3.0)
 
     if operation_mode == "Тотал":
         daily = filtered.groupby("date")["value"].sum().reset_index()
@@ -1610,7 +1986,6 @@ with tab2:
             fig_daily_detailed.add_scatter(x=daily["date"], y=daily["value_smooth"], mode="lines",
                 name=f"Ковзне середнє ({smooth_window} дн.)", line=dict(color=KPO_AMBER, width=3))
 
-        anomalies = detect_anomalies(filtered, window=14, threshold=3.0)
         if not anomalies.empty:
             anomaly_points = anomalies[anomalies["is_anomaly"]]
             if not anomaly_points.empty:
@@ -1625,9 +2000,10 @@ with tab2:
         fig_daily_detailed.update_xaxes(tickformat="%d.%m", title_text="Дата")
 
     if operation_mode == "Тотал":
-        _all_dates_in_range = pd.date_range(filtered["date"].min(), filtered["date"].max(), freq="D") if not filtered.empty else pd.DatetimeIndex([])
-        _present_dates = set(filtered["date"])
-        _empty_dates = [d for d in _all_dates_in_range if d not in _present_dates]
+        _empty_dates = [
+            date_value for date_value in _selected_period_dates
+            if date_value not in _dates_with_data_before_day_filters
+        ]
         if _empty_dates:
             fig_daily_detailed.add_scatter(x=_empty_dates, y=[0] * len(_empty_dates), mode="markers",
                 marker=dict(color=KPO_TEXT_MUTED, size=10, symbol="circle-open", line=dict(width=2)),
@@ -1636,13 +2012,14 @@ with tab2:
     prev_year_daily_df = pd.DataFrame()
     if prev_year_range is not None:
         _op_filter = ["Тотал"] if operation_mode == "Тотал" else selected_operations
-        prev_year_daily_df = with_data(
-            df[
-                df["operation"].isin(_op_filter)
-                & (df["date"] >= prev_year_range[0])
-                & (df["date"] <= prev_year_range[1])
-            ]
-        ).copy()
+        _prev_year_mask = (
+            df["operation"].isin(_op_filter)
+            & (df["date"] >= prev_year_range[0])
+            & (df["date"] <= prev_year_range[1])
+        )
+        if prev_year_months is not None:
+            _prev_year_mask &= df["month"].isin(prev_year_months)
+        prev_year_daily_df = with_data(df[_prev_year_mask]).copy()
 
     if prev_year_range is not None and not prev_year_daily_df.empty:
         if operation_mode == "Тотал":
@@ -1838,7 +2215,6 @@ with tab2:
                 render_similarity_block(f"Подібність накопичувальної суми · {op_name}", sim_op_cum, f"vs {prev_label}")
 
     st.subheader("🔍 Аномальні дні")
-    anomalies = detect_anomalies(filtered, window=14, threshold=3.0)
     if not anomalies.empty:
         anomaly_points = anomalies[anomalies["is_anomaly"]]
         if not anomaly_points.empty:
@@ -1853,16 +2229,65 @@ with tab2:
                                "z_score": st.column_config.NumberColumn("Z-score (MAD)", help="Кількість MAD від медіани")},
                 use_container_width=True, hide_index=True)
         else: st.info("Аномальних днів не виявлено.")
+
+        if not anomaly_points.empty:
+            st.markdown("**🔎 Деталізація аномального дня за операціями**")
+            anomaly_dates = sorted(anomaly_points["date"].dropna().unique(), reverse=True)
+            selected_anomaly_date = st.selectbox(
+                "Оберіть день для деталізації",
+                options=anomaly_dates,
+                format_func=lambda value: pd.Timestamp(value).strftime("%d.%m.%Y"),
+                key="anomaly_detail_date",
+            )
+            anomaly_operation_data = period_ops
+            if operation_mode != "Тотал":
+                anomaly_operation_data = anomaly_operation_data[
+                    anomaly_operation_data["operation"].isin(selected_operations)
+                ]
+            anomaly_detail = explain_anomaly_operations(
+                anomaly_operation_data, selected_anomaly_date, window_days=14
+            )
+            if anomaly_detail.empty:
+                st.info("Недостатньо даних по окремих операціях для пояснення цього відхилення.")
+            else:
+                st.caption(
+                    "Типовий рівень — медіана значень цієї операції за інші доступні дні "
+                    "в межах ±14 календарних днів. Це статистичний внесок, а не доведена причина."
+                )
+                display_detail = anomaly_detail.rename(columns={
+                    "operation": "Операція",
+                    "actual": "Факт",
+                    "baseline": "Типовий рівень",
+                    "delta": "Відхилення",
+                    "delta_pct": "Відхилення, %",
+                    "baseline_n": "Днів в базі",
+                    "abs_contribution_pct": "Частка абсолютного відхилення, %",
+                })
+                display_detail = display_detail[[
+                    "Операція", "Факт", "Типовий рівень", "Відхилення",
+                    "Відхилення, %", "Днів в базі", "Частка абсолютного відхилення, %"
+                ]]
+                st.dataframe(display_detail, use_container_width=True, hide_index=True)
     else: st.info("Недостатньо даних для виявлення аномалій.")
 # ============================================================
 # TAB 3: ОПЕРАЦІЇ
 # ============================================================
 with tab3:
     st.subheader("🧩 Аналіз операцій")
-    st.subheader("✅ Коефіцієнт погоджень по операціях")
+    approval_help = None
+    if operation_mode != "Тотал":
+        approval_help = (
+            "Графік і таблиця показують усі операції, а не лише вибрані зліва. "
+            "Загальні фільтри по днях при цьому діють: у режимі «Вибрані операції» "
+            "дні проходять відбір за вибраними операціями, але в самому рейтингу "
+            "залишаються всі операції. Пунктирна лінія — загальний коефіцієнт "
+            "усіх операцій на відібраних датах."
+        )
+    st.subheader("✅ Коефіцієнт погоджень по операціях", help=approval_help)
     if not approval_by_op.empty:
-        total_true = float(filtered_stats["sum_true"].sum()) if not filtered_stats.empty else 0.0
-        total_false = float(filtered_stats["sum_false"].sum()) if not filtered_stats.empty else 0.0
+        # Variant A: the ranking and its reference line always use all operations.
+        total_true = float(period_ops["sum_true"].sum()) if not period_ops.empty else 0.0
+        total_false = float(period_ops["sum_false"].sum()) if not period_ops.empty else 0.0
         total_ratio_ops = total_true + total_false
         total_rate = (total_true / total_ratio_ops * 100) if total_ratio_ops > 0 else None
 
