@@ -1666,8 +1666,8 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(
 # TAB 1: OVERVIEW
 # ============================================================
 with tab1:
-    total_weekday_val = float(filtered_stats[weekday_mask]["value"].sum()) if len(filtered_stats) else 0.0
-    total_weekend_val = float(filtered_stats[weekend_mask]["value"].sum()) if len(filtered_stats) else 0.0
+total_weekday_val = float(weekday_daily.sum()) if not weekday_daily.empty else 0.0
+total_weekend_val = float(weekend_daily.sum()) if not weekend_daily.empty else 0.0
 
     cv_wd = (
         calc_stability(None, daily_avg_weekday, weekday_daily)[1]
