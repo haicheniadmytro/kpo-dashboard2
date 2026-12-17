@@ -2231,43 +2231,43 @@ with tab2:
         else: st.info("Аномальних днів не виявлено.")
 
         if not anomaly_points.empty:
-            st.markdown("**🔎 Деталізація аномального дня за операціями**")
-            anomaly_dates = sorted(anomaly_points["date"].dropna().unique(), reverse=True)
-            selected_anomaly_date = st.selectbox(
-                "Оберіть день для деталізації",
-                options=anomaly_dates,
-                format_func=lambda value: pd.Timestamp(value).strftime("%d.%m.%Y"),
-                key="anomaly_detail_date",
-            )
-            anomaly_operation_data = period_ops
-            if operation_mode != "Тотал":
-                anomaly_operation_data = anomaly_operation_data[
-                    anomaly_operation_data["operation"].isin(selected_operations)
-                ]
-            anomaly_detail = explain_anomaly_operations(
-                anomaly_operation_data, selected_anomaly_date, window_days=14
-            )
-            if anomaly_detail.empty:
-                st.info("Недостатньо даних по окремих операціях для пояснення цього відхилення.")
-            else:
-                st.caption(
-                    "Типовий рівень — медіана значень цієї операції за інші доступні дні "
-                    "в межах ±14 календарних днів. Це статистичний внесок, а не доведена причина."
+            with st.expander("🔎 Деталізація аномального дня за операціями", expanded=False):
+                anomaly_dates = sorted(anomaly_points["date"].dropna().unique(), reverse=True)
+                selected_anomaly_date = st.selectbox(
+                    "Оберіть день для деталізації",
+                    options=anomaly_dates,
+                    format_func=lambda value: pd.Timestamp(value).strftime("%d.%m.%Y"),
+                    key="anomaly_detail_date",
                 )
-                display_detail = anomaly_detail.rename(columns={
-                    "operation": "Операція",
-                    "actual": "Факт",
-                    "baseline": "Типовий рівень",
-                    "delta": "Відхилення",
-                    "delta_pct": "Відхилення, %",
-                    "baseline_n": "Днів в базі",
-                    "abs_contribution_pct": "Частка абсолютного відхилення, %",
-                })
-                display_detail = display_detail[[
-                    "Операція", "Факт", "Типовий рівень", "Відхилення",
-                    "Відхилення, %", "Днів в базі", "Частка абсолютного відхилення, %"
-                ]]
-                st.dataframe(display_detail, use_container_width=True, hide_index=True)
+                anomaly_operation_data = period_ops
+                if operation_mode != "Тотал":
+                    anomaly_operation_data = anomaly_operation_data[
+                        anomaly_operation_data["operation"].isin(selected_operations)
+                    ]
+                anomaly_detail = explain_anomaly_operations(
+                    anomaly_operation_data, selected_anomaly_date, window_days=14
+                )
+                if anomaly_detail.empty:
+                    st.info("Недостатньо даних по окремих операціях для пояснення цього відхилення.")
+                else:
+                    st.caption(
+                        "Типовий рівень — медіана значень цієї операції за інші доступні дні "
+                        "в межах ±14 календарних днів. Це статистичний внесок, а не доведена причина."
+                    )
+                    display_detail = anomaly_detail.rename(columns={
+                        "operation": "Операція",
+                        "actual": "Факт",
+                        "baseline": "Типовий рівень",
+                        "delta": "Відхилення",
+                        "delta_pct": "Відхилення, %",
+                        "baseline_n": "Днів в базі",
+                        "abs_contribution_pct": "Частка абсолютного відхилення, %",
+                    })
+                    display_detail = display_detail[[
+                        "Операція", "Факт", "Типовий рівень", "Відхилення",
+                        "Відхилення, %", "Днів в базі", "Частка абсолютного відхилення, %"
+                    ]]
+                    st.dataframe(display_detail, use_container_width=True, hide_index=True)
     else: st.info("Недостатньо даних для виявлення аномалій.")
 # ============================================================
 # TAB 3: ОПЕРАЦІЇ
