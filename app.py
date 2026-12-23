@@ -1269,8 +1269,14 @@ if period_mode == "За місяцями" and selected_months:
         prev_m = f"{pd.Period(m).year - 1}-{pd.Period(m).month:02d}"
         if (df["month"] == prev_m).any(): _prev_year_available = True; break
 elif custom_range is not None:
-    _prev_s = custom_range[0] - pd.DateOffset(years=1); _prev_e = custom_range[1] - pd.DateOffset(years=1)
-    _prev_year_available = ((df["date"] >= _prev_s) & (df["date"] <= _prev_e)).any()
+    _prev_calendar_s = custom_range[0] - pd.DateOffset(years=1)
+    _prev_calendar_e = custom_range[1] - pd.DateOffset(years=1)
+    _prev_weekday_s = custom_range[0] - pd.Timedelta(days=364)
+    _prev_weekday_e = custom_range[1] - pd.Timedelta(days=364)
+    _prev_year_available = (
+        ((df["date"] >= _prev_calendar_s) & (df["date"] <= _prev_calendar_e))
+        | ((df["date"] >= _prev_weekday_s) & (df["date"] <= _prev_weekday_e))
+    ).any()
 
 compare_prev_year = st.sidebar.checkbox("Показати аналогічний період торік", value=False,
                                           disabled=not _prev_year_available,
