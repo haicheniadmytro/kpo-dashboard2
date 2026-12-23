@@ -46,27 +46,31 @@ def _get_build_info():
 
 
 # ============================================================
-# 0b. Історія останніх 10 змін
+# 0b. Версія та історія змін із CHANGELOG.md
 # ============================================================
-RECENT_CHANGES = [
-    "**v1.26** — «Динаміка»: додано вибір режиму порівняння з минулим роком (за календарними датами / за днями тижня); Pareto: виправлено лінію 80%; коефіцієнт погоджень: усунуто накладання підписів.",
-    "**v1.24.2** — «Динаміка»: пояснення показників подібності (індекс подібності, кореляція r, sMAPE) винесено в один розгортуваний блок на початку вкладки (раніше дублювалося під кожним графіком).",
-    "**v1.24.1** — «Динаміка»: додано коефіцієнти подібності до минулого року (індекс подібності, кореляція форми r, середня різниця sMAPE) з поясненнями «?» для «Тотал» і «Вибрані операції» на графіках вкладки.",
-    "**v1.23** — Overview: покращено читабельність міток і заголовків блоків (світліший колір, трохи більший шрифт, більші іконки «?»).",
-    "**v1.22** — «Динаміка» → «Порівняння по роках (YoY)»: пунктирна лінія аналогічного періоду торік, коли увімкнено «Показати аналогічний період торік».",
-    "**v1.21** — Кнопка «Скинути всі фільтри» тепер повертає поля «Мін. кількість за день» та «% погоджень» до 0 / 0–100 (раніше значення поверталися після зміни місяця).",
-    "**v1.20** — Виправлено регресії v1.19: (1) в режимі «Тотал» повернено «Найактивніша операція» і «Коефіцієнт погоджень по операціях» — `period_ops` тепер на повному наборі операцій з урахуванням day-фільтрів (раніше був порожній, бо `filtered` у режимі «Тотал» містить лише рядки «Тотал»). (2) Прибрано чекбокс «Показати дельту до попереднього дня» та відповідну лінію/другу вісь. (3) Прибрано Drill-down теплових карт (selectbox + таблиця) в обох вкладках — «Навантаження» і «Операції».",
-    "**v1.19** — Виправлено 5 багів v1.18: квартал (усі 3 місяці), слайдери→поля, drill-down подвоєння, day-фільтри на period_ops, розділено «даних немає» vs «фільтри відсіяли».",
-    "**v1.18** — Фільтри й аналіз: діапазон % погоджень і мін. кількості, «Швидкі періоди», торішній період, дельти DoD, drill-down теплових карт.",
-    "**v1.17** — «Порівняння періодів»: спільний графік «Порівняльна динаміка по днях».",
-    "**v1.16** — «Порівняння періодів»: 2–6 місяців одночасно.",
-]
+def _load_changelog():
+    """Читає версію та історію змін із CHANGELOG.md у корені репозиторію."""
+    changelog_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CHANGELOG.md")
+    try:
+        with open(changelog_path, "r", encoding="utf-8") as changelog_file:
+            content = changelog_file.read()
+    except OSError:
+        logging.warning("Не вдалося прочитати CHANGELOG.md")
+        return "—", []
 
-MAX_RECENT_CHANGES = 10
-if len(RECENT_CHANGES) > MAX_RECENT_CHANGES:
-    RECENT_CHANGES = RECENT_CHANGES[:MAX_RECENT_CHANGES]
+    sections = re.findall(
+        r"(?ms)^## \[(\d+\.\d+\.\d+)\]\s*\n(.*?)(?=^## \[|\Z)",
+        content,
+    )
+    if not sections:
+        logging.warning("У CHANGELOG.md не знайдено записів із версіями")
+        return "—", []
 
-LAST_UPDATE_NOTE = RECENT_CHANGES[0]
+    changes = [(version, details.strip()) for version, details in sections]
+    return changes[0][0], changes[:10]
+
+
+APP_VERSION, RECENT_CHANGES = _load_changelog()
 
 
 # ============================================================
@@ -2854,11 +2858,15 @@ with tab5:
 # Footer
 # ============================================================
 st.divider()
-with st.expander(f"📝 Останні зміни (останні {len(RECENT_CHANGES)})", expanded=False):
-    for change in RECENT_CHANGES:
-        st.markdown(f"- {change}")
+with st.expander(f"📝 Історія змін · останні {len(RECENT_CHANGES)} версій", expanded=False):
+    if RECENT_CHANGES:
+        for version, details in RECENT_CHANGES:
+            st.markdown(f"**v{version}**")
+            st.markdown(details)
+    else:
+        st.info("Історія змін недоступна. Перевірте наявність файлу CHANGELOG.md.")
 
-_build_parts = [f"**Build {APP_BUILD_NUMBER}**", f"{APP_BUILD_DATE} {APP_BUILD_TIME}"]
+_build_parts = [f"**Version {APP_VERSION}**", f"**Build {APP_BUILD_NUMBER}**", f"{APP_BUILD_DATE} {APP_BUILD_TIME}"]
 if APP_COMMIT_HASH: _build_parts.append(f"`{APP_COMMIT_HASH}`")
 if APP_COMMIT_SUBJECT: _build_parts.append(f"_{APP_COMMIT_SUBJECT}_")
 st.caption(" · ".join(_build_parts))
