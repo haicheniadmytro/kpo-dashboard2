@@ -871,6 +871,9 @@ def calc_yoy_similarity(cur_series: pd.Series, prev_series: pd.Series, min_point
     if key_mode == "month_num":
         c.index = pd.Index(c.index, dtype=int)
         p.index = pd.Index(p.index, dtype=int)
+    elif key_mode == "date":
+        c.index = pd.to_datetime(c.index).normalize()
+        p.index = pd.to_datetime(p.index).normalize() + pd.Timedelta(days=364)
     else:
         c.index = pd.to_datetime(c.index).strftime("%m-%d")
         p.index = pd.to_datetime(p.index).strftime("%m-%d")
@@ -1272,6 +1275,16 @@ elif custom_range is not None:
 compare_prev_year = st.sidebar.checkbox("Показати аналогічний період торік", value=False,
                                           disabled=not _prev_year_available,
                                           help=None if _prev_year_available else "Дані за минулий рік недоступні")
+yoy_compare_mode = "За календарними датами"
+if compare_prev_year:
+    yoy_compare_mode = st.sidebar.radio(
+        "Режим порівняння",
+        options=["За календарними датами", "За днями тижня"],
+        index=1,
+        help="За днями тижня зіставляє дати з інтервалом 52 тижні (364 дні).",
+        key="yoy_compare_mode",
+    )
+yoy_day_shift = pd.Timedelta(days=364) if yoy_compare_mode == "За днями тижня" else pd.DateOffset(years=1)
 
 st.sidebar.divider()
 st.sidebar.subheader("Фільтри по днях")
@@ -2065,8 +2078,8 @@ with tab2:
                 else f"{prev_year_values[0]}–{prev_year_values[-1]}"
             )
         elif custom_range is not None:
-            prev_year_range = (custom_range[0] - pd.DateOffset(years=1),
-                                custom_range[1] - pd.DateOffset(years=1))
+            prev_year_range = (custom_range[0] - yoy_day_shift,
+                                custom_range[1] - yoy_day_shift)
             prev_label = str(prev_year_range[0].year)
 
     anomalies = detect_anomalies(filtered, window=14, threshold=3.0)
@@ -2123,7 +2136,7 @@ with tab2:
     if prev_year_range is not None and not prev_year_daily_df.empty:
         if operation_mode == "Тотал":
             prev_daily = prev_year_daily_df.groupby("date")["value"].sum().reset_index().sort_values("date")
-            prev_daily["date_shifted"] = prev_daily["date"] + pd.DateOffset(years=1)
+            prev_daily["date_shifted"] = prev_daily["date"] + yoy_day_shift
             fig_daily_detailed.add_scatter(
                 x=prev_daily["date_shifted"], y=prev_daily["value"],
                 mode="lines+markers", name=f"Торік ({prev_label})",
@@ -2136,7 +2149,7 @@ with tab2:
                 .sum()
                 .sort_values("date")
             )
-            prev_ops_daily["date_shifted"] = prev_ops_daily["date"] + pd.DateOffset(years=1)
+            prev_ops_daily["date_shifted"] = prev_ops_daily["date"] + yoy_day_shift
             for op_name, grp in prev_ops_daily.groupby("operation"):
                 fig_daily_detailed.add_scatter(
                     x=grp["date_shifted"], y=grp["value"],
@@ -2151,14 +2164,20 @@ with tab2:
         if operation_mode == "Тотал":
             cur_s = filtered.groupby("date")["value"].sum()
             prev_s = prev_year_daily_df.groupby("date")["value"].sum() if not prev_year_daily_df.empty else pd.Series(dtype=float)
-            sim_daily = calc_yoy_similarity(cur_s, prev_s, key_mode="mm-dd")
+            sim_daily = calc_yoy_similarity(
+                cur_s, prev_s,
+                key_mode="date" if yoy_compare_mode == "За днями тижня" else "mm-dd",
+            )
             render_similarity_block("Подібність щоденної динаміки до минулого року", sim_daily, f"Тотал vs {prev_label}")
         else:
             for op_name in selected_operations:
                 cur_op_s = filtered[filtered["operation"] == op_name].groupby("date")["value"].sum()
                 prev_op_sub = prev_year_daily_df[prev_year_daily_df["operation"] == op_name] if not prev_year_daily_df.empty else pd.DataFrame()
                 prev_op_s = prev_op_sub.groupby("date")["value"].sum() if not prev_op_sub.empty else pd.Series(dtype=float)
-                sim_op = calc_yoy_similarity(cur_op_s, prev_op_s, key_mode="mm-dd")
+                sim_op = calc_yoy_similarity(
+                    cur_op_s, prev_op_s,
+                    key_mode="date" if yoy_compare_mode == "За днями тижня" else "mm-dd",
+                )
                 render_similarity_block(f"Подібність щоденної динаміки · {op_name}", sim_op, f"vs {prev_label}")
 
     st.subheader("📊 Порівняння по роках (YoY)")
@@ -2265,7 +2284,7 @@ with tab2:
         if prev_year_range is not None and not prev_year_daily_df.empty:
             prev_cum = prev_year_daily_df.groupby("date")["value"].sum().sort_index().cumsum().reset_index()
             prev_cum.columns = ["date", "cumulative"]
-            prev_cum["date_shifted"] = prev_cum["date"] + pd.DateOffset(years=1)
+            prev_cum["date_shifted"] = prev_cum["date"] + yoy_day_shift
             fig_cum.add_scatter(x=prev_cum["date_shifted"], y=prev_cum["cumulative"],
                 mode="lines+markers", name=f"Торік ({prev_label})",
                 line=dict(color=KPO_BLUE, width=2, dash="dash"), opacity=0.5,
@@ -2277,7 +2296,10 @@ with tab2:
         if prev_year_range is not None:
             cur_cum_s = cumsum.set_index("date")["cumulative"]
             prev_cum_s = prev_cum.set_index("date")["cumulative"] if not prev_cum.empty else pd.Series(dtype=float)
-            sim_cum = calc_yoy_similarity(cur_cum_s, prev_cum_s, key_mode="mm-dd")
+            sim_cum = calc_yoy_similarity(
+                cur_cum_s, prev_cum_s,
+                key_mode="date" if yoy_compare_mode == "За днями тижня" else "mm-dd",
+            )
             render_similarity_block("Подібність накопичувальної суми до минулого року", sim_cum, f"Тотал vs {prev_label}")
     else:
         cumsum_df = (filtered[filtered["operation"] != "Тотал"].sort_values("date")
@@ -2294,7 +2316,7 @@ with tab2:
                 .sum()
             )
             prev_cum_ops["cumulative"] = prev_cum_ops.groupby("operation")["value"].cumsum()
-            prev_cum_ops["date_shifted"] = prev_cum_ops["date"] + pd.DateOffset(years=1)
+            prev_cum_ops["date_shifted"] = prev_cum_ops["date"] + yoy_day_shift
             for op_name, grp in prev_cum_ops.groupby("operation"):
                 fig_cum.add_scatter(
                     x=grp["date_shifted"], y=grp["cumulative"],
@@ -2310,7 +2332,10 @@ with tab2:
                 cur_op_c = cumsum_df[cumsum_df["operation"] == op_name].set_index("date")["cumulative"]
                 prev_op_c_sub = prev_cum_ops[prev_cum_ops["operation"] == op_name] if not prev_cum_ops.empty else pd.DataFrame()
                 prev_op_c = prev_op_c_sub.set_index("date")["cumulative"] if not prev_op_c_sub.empty else pd.Series(dtype=float)
-                sim_op_cum = calc_yoy_similarity(cur_op_c, prev_op_c, key_mode="mm-dd")
+                sim_op_cum = calc_yoy_similarity(
+                    cur_op_c, prev_op_c,
+                    key_mode="date" if yoy_compare_mode == "За днями тижня" else "mm-dd",
+                )
                 render_similarity_block(f"Подібність накопичувальної суми · {op_name}", sim_op_cum, f"vs {prev_label}")
 
     st.subheader("🔍 Аномальні дні")
@@ -2405,12 +2430,10 @@ with tab3:
 
         if total_rate is not None:
             total_rate_color = approval_rate_color(total_rate) or KPO_RED
-            fig_approval.add_hline(y=total_rate, line_dash="dash", line_color=total_rate_color, line_width=4,
-                annotation_text=f"Тотал: {total_rate:.1f}%", annotation_position="top right",
-                annotation_font=dict(size=16, color="white"))
+            fig_approval.add_hline(y=total_rate, line_dash="dash", line_color=total_rate_color, line_width=2.5)
             fig_approval.add_trace(go.Scatter(x=[None], y=[None], mode='lines',
-                line=dict(color=total_rate_color, width=4, dash='dash'),
-                name=f"Тотал: {total_rate:.1f}%", showlegend=True))
+                line=dict(color=total_rate_color, width=2.5, dash='dash'),
+                name=f"Загальний рівень: {total_rate:.1f}%", showlegend=True))
 
         st.plotly_chart(fig_approval, use_container_width=True)
 
@@ -2488,12 +2511,15 @@ with tab3:
 
         st.subheader("📊 Pareto аналіз операцій")
         pareto_data = ops_structure.copy().sort_values("value", ascending=False)
-        pareto_data["cumulative_percent"] = pareto_data["percent"].cumsum()
+        pareto_data["cumulative_percent"] = pareto_data["value"].cumsum() / pareto_data["value"].sum() * 100
         fig_pareto = go.Figure()
         fig_pareto.add_trace(go.Bar(x=pareto_data["operation"], y=pareto_data["value"], name="Кількість", marker_color=KPO_CYAN, yaxis="y"))
         fig_pareto.add_trace(go.Scatter(x=pareto_data["operation"], y=pareto_data["cumulative_percent"],
             name="Накопичувальна частка, %", mode="lines+markers", marker_color=KPO_AMBER, yaxis="y2"))
-        fig_pareto.add_hline(y=80, line_dash="dash", line_color="gray", annotation_text="80%", annotation_position="top right")
+        fig_pareto.add_shape(type="line", xref="paper", x0=0, x1=1, yref="y2", y0=80, y1=80,
+            line=dict(color="gray", dash="dash"))
+        fig_pareto.add_annotation(xref="paper", x=1, yref="y2", y=80, text="80%",
+            showarrow=False, xanchor="right", yshift=8)
         fig_pareto.update_layout(title="Pareto операцій", xaxis_title="Операція",
             yaxis=dict(title="Кількість", side="left", showgrid=True),
             yaxis2=dict(title="Накопичувальна частка, %", overlaying="y", side="right", range=[0, 100]),
