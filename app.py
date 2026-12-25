@@ -1710,8 +1710,10 @@ def forecast_cards(title, forecast, help_base=None, help_min=None, help_max=None
 # ============================================================
 tab_labels = ["📊 Overview", "📈 Динаміка", "🧩 Операції", "📅 Навантаження", "🆚 Порівняння періодів"]
 if _year_summary_selected is not None:
-    tab_labels.append(f"📅 Підсумки {_year_summary_selected}")
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(tab_labels)
+    # Ставимо річний звіт першим, щоб після вибору року він одразу відкривався.
+    tab6, tab1, tab2, tab3, tab4, tab5 = st.tabs(
+        [f"📅 Підсумки {_year_summary_selected}"] + tab_labels
+    )
 else:
     tab1, tab2, tab3, tab4, tab5 = st.tabs(tab_labels)
 
