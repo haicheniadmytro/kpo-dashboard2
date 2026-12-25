@@ -371,7 +371,7 @@ def get_client():
     return gspread.authorize(credentials)
 
 
-@st.cache_data(ttl=1800, show_spinner="Завантаження даних з Google Таблиці…")
+@st.cache_data(ttl=300, show_spinner="Завантаження даних з Google Таблиці…")
 def load_data():
     client = get_client()
     spreadsheet = client.open_by_key(SPREADSHEET_ID)
