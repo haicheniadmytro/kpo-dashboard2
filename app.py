@@ -14,7 +14,6 @@ import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
-from streamlit_autorefresh import st_autorefresh
 from google.oauth2.service_account import Credentials
 
 
@@ -79,8 +78,15 @@ APP_VERSION, ALL_CHANGES = _load_changelog()
 # ============================================================
 st.set_page_config(page_title="KPO Dashboard", page_icon="📊", layout="wide")
 
-# Автоматичне оновлення всієї сторінки кожні 30 хвилин.
-st_autorefresh(interval=30 * 60 * 1000, key="dashboard_auto_refresh")
+# Автоматичне оновлення всієї сторінки кожні 30 хвилин без сторонніх залежностей.
+st.components.v1.html(
+    """
+    <script>
+      window.setTimeout(() => window.parent.location.reload(), 30 * 60 * 1000);
+    </script>
+    """,
+    height=0,
+)
 
 try:
     _st_ver = tuple(map(int, st.__version__.split(".")[:2]))
