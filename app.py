@@ -59,14 +59,14 @@ def _load_changelog():
         return "—", []
 
     sections = re.findall(
-        r"(?ms)^## \[(\d+\.\d+\.\d+)\](?:\s+-\s+(\d{4}-\d{2}-\d{2}))?\s*\n(.*?)(?=^## \[|\Z)",
+        r"(?ms)^## \[(\d+\.\d+\.\d+)\](?:\s+-\s+(\d{4}-\d{2}-\d{2})(?:\s+\(орієнтовно\))?)?\s*\n(.*?)(?=^## \[|\Z)",
         content,
     )
     if not sections:
         logging.warning("У CHANGELOG.md не знайдено записів із версіями")
         return "—", []
 
-    changes = [(version, release_date, details.strip()) for version, release_date, details in sections]
+    changes = [(version, release_date, "орієнтовно" in content.split(f"## [{version}]", 1)[1].split("\n", 1)[0], details.strip()) for version, release_date, details in sections]
     return changes[0][0], changes
 
 
@@ -3041,10 +3041,11 @@ st.divider()
 with st.expander(f"📝 Історія змін · {len(ALL_CHANGES)} версій", expanded=False):
     if ALL_CHANGES:
         with st.container(height=420, border=False):
-            for version, release_date, details in ALL_CHANGES:
+            for version, change_date, is_approximate, details in ALL_CHANGES:
                 date_label = (
-                    pd.to_datetime(release_date).strftime("%d.%m.%Y")
-                    if release_date else "дату не підтверджено"
+                    pd.to_datetime(change_date).strftime("%d.%m.%Y") + " · коміт"
+                    + (" · орієнтовно" if is_approximate else "")
+                    if change_date else "дату не знайдено"
                 )
                 st.markdown(
                     f'<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:2px;">'
