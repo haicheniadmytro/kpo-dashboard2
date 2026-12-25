@@ -49,7 +49,7 @@ def _get_build_info():
 # 0b. Версія та історія змін із CHANGELOG.md
 # ============================================================
 def _load_changelog():
-    """Читає версію та історію змін із CHANGELOG.md у корені репозиторію."""
+    """Читає версію, дати та повну історію змін із CHANGELOG.md."""
     changelog_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CHANGELOG.md")
     try:
         with open(changelog_path, "r", encoding="utf-8") as changelog_file:
@@ -59,18 +59,18 @@ def _load_changelog():
         return "—", []
 
     sections = re.findall(
-        r"(?ms)^## \[(\d+\.\d+\.\d+)\]\s*\n(.*?)(?=^## \[|\Z)",
+        r"(?ms)^## \[(\d+\.\d+\.\d+)\](?:\s+-\s+(\d{4}-\d{2}-\d{2}))?\s*\n(.*?)(?=^## \[|\Z)",
         content,
     )
     if not sections:
         logging.warning("У CHANGELOG.md не знайдено записів із версіями")
         return "—", []
 
-    changes = [(version, details.strip()) for version, details in sections]
-    return changes[0][0], changes[:10]
+    changes = [(version, release_date, details.strip()) for version, release_date, details in sections]
+    return changes[0][0], changes
 
 
-APP_VERSION, RECENT_CHANGES = _load_changelog()
+APP_VERSION, ALL_CHANGES = _load_changelog()
 
 
 # ============================================================
@@ -3038,11 +3038,23 @@ if _year_summary_selected is not None:
 # Footer
 # ============================================================
 st.divider()
-with st.expander(f"📝 Історія змін · останні {len(RECENT_CHANGES)} версій", expanded=False):
-    if RECENT_CHANGES:
-        for version, details in RECENT_CHANGES:
-            st.markdown(f"**v{version}**")
-            st.markdown(details)
+with st.expander(f"📝 Історія змін · {len(ALL_CHANGES)} версій", expanded=False):
+    if ALL_CHANGES:
+        with st.container(height=420, border=False):
+            for version, release_date, details in ALL_CHANGES:
+                date_label = (
+                    pd.to_datetime(release_date).strftime("%d.%m.%Y")
+                    if release_date else "дату не підтверджено"
+                )
+                st.markdown(
+                    f'<div style="display:flex;align-items:baseline;gap:10px;margin-bottom:2px;">'
+                    f'<strong>v{version}</strong><span style="color:#8b98a9;font-size:0.82rem;">{date_label}</span>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+                if details:
+                    st.markdown(details)
+                st.markdown("")
     else:
         st.info("Історія змін недоступна. Перевірте наявність файлу CHANGELOG.md.")
 
