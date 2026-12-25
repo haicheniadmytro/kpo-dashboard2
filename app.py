@@ -14,6 +14,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
+from streamlit_autorefresh import st_autorefresh
 from google.oauth2.service_account import Credentials
 
 
@@ -77,6 +78,9 @@ APP_VERSION, ALL_CHANGES = _load_changelog()
 # 1. Конфігурація
 # ============================================================
 st.set_page_config(page_title="KPO Dashboard", page_icon="📊", layout="wide")
+
+# Автоматичне оновлення всієї сторінки кожні 30 хвилин.
+st_autorefresh(interval=30 * 60 * 1000, key="dashboard_auto_refresh")
 
 try:
     _st_ver = tuple(map(int, st.__version__.split(".")[:2]))
@@ -361,7 +365,7 @@ def get_client():
     return gspread.authorize(credentials)
 
 
-@st.cache_data(ttl=300, show_spinner="Завантаження даних з Google Таблиці…")
+@st.cache_data(ttl=1800, show_spinner="Завантаження даних з Google Таблиці…")
 def load_data():
     client = get_client()
     spreadsheet = client.open_by_key(SPREADSHEET_ID)
