@@ -524,7 +524,8 @@ def load_data():
         calc_sum = float(computed.get(month_key, 0))
         if sheet_sum > 0 and abs(calc_sum - sheet_sum) > 0.5:
             warnings.append(f"❗ {month_key}: сума по днях = {calc_sum:,.0f}, «Тотал» = {sheet_sum:,.0f}.")
-    return df, warnings, debug_info
+    source_loaded_at = now_kyiv_exact()
+    return df, warnings, debug_info, source_loaded_at
 
 
 # ============================================================
@@ -1015,10 +1016,12 @@ def render_similarity_block(title: str, sim_dict: SimilarityResult | None, conte
 # 9. Основна
 # ============================================================
 st.title("📊 Dashboard погоджень КПО")
-st.caption("Дані завантажуються напряму з Google Таблиці. Кеш оновлюється кожні 5 хвилин. Час — за Києвом.")
 
 try:
-    df, load_warnings, load_debug_info = load_data()
+    df, load_warnings, load_debug_info, source_loaded_at = load_data()
+    st.caption(
+        f"Останнє оновлення даних: {source_loaded_at.strftime('%d.%m.%Y, %H:%M')} · час Києва"
+    )
 except Exception as exc:
     st.error("Не вдалося завантажити Google Таблицю.")
     st.code(str(exc))
@@ -1035,23 +1038,31 @@ def _is_critical_warning(w: str) -> bool:
 critical_warnings = [w for w in load_warnings if _is_critical_warning(w)]
 informational_warnings = [w for w in load_warnings if not _is_critical_warning(w)]
 
-if critical_warnings:
-    st.error(f"⚠️ **Дані завантажено неповністю** — {len(critical_warnings)} критичних попереджень.")
+_technical_label = (
+    f"⚠️ Технічна інформація · попереджень: {len(load_warnings)}"
+    if load_warnings else "🔧 Технічна інформація"
+)
+with st.expander(_technical_label, expanded=False):
+    if critical_warnings:
+        st.error(f"Дані завантажено неповністю — {len(critical_warnings)} критичних попереджень.")
 
-with st.expander("🔧 Діагностика розпізнавання таблиці", expanded=False):
+    st.markdown("**Діагностика розпізнавання таблиці**")
     if load_debug_info:
         st.dataframe(pd.DataFrame(load_debug_info), use_container_width=True, hide_index=True)
     else:
         st.info("Немає даних діагностики.")
 
-if load_warnings:
-    with st.expander(f"⚠️ Попередження ({len(load_warnings)})", expanded=bool(critical_warnings)):
+    if load_warnings:
+        st.divider()
+        st.markdown(f"**Попередження ({len(load_warnings)})**")
         if critical_warnings:
             st.markdown("**🔴 Критичні:**")
             for w in critical_warnings: st.error(w)
         if informational_warnings:
             st.markdown("**ℹ️ Інформаційні:**")
             for w in informational_warnings: st.info(w)
+    else:
+        st.caption("Попереджень немає.")
 
 
 # ============================================================
@@ -3062,4 +3073,5 @@ with st.expander(f"📝 Історія змін · останні {len(RECENT_CH
 _build_parts = [f"**Version {APP_VERSION}**", f"**Build {APP_BUILD_NUMBER}**", f"{APP_BUILD_DATE} {APP_BUILD_TIME}"]
 if APP_COMMIT_HASH: _build_parts.append(f"`{APP_COMMIT_HASH}`")
 if APP_COMMIT_SUBJECT: _build_parts.append(f"_{APP_COMMIT_SUBJECT}_")
+_build_parts.append("Google Таблиця · кеш оновлюється кожні 5 хв · час Києва")
 st.caption(" · ".join(_build_parts))
