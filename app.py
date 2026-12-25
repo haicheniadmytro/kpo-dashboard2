@@ -3038,7 +3038,7 @@ if _year_summary_selected is not None:
 # Footer
 # ============================================================
 st.divider()
-with st.expander(f"📝 Історія змін · {len(ALL_CHANGES)} версій", expanded=False):
+with st.expander("📝 Історія змін", expanded=False):
     if ALL_CHANGES:
         with st.container(height=420, border=False):
             for version, change_date, is_approximate, details in ALL_CHANGES:
