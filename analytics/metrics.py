@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 def with_data(df: pd.DataFrame) -> pd.DataFrame:
@@ -44,7 +45,3 @@ def _add_pct_of_month(frame, monthly_lookup, value_col="value"):
     frame["pct_of_month"] = np.where(frame["month_total"] > 0, frame[value_col] / frame["month_total"] * 100, np.nan)
     frame["label"] = frame["pct_of_month"].apply(lambda x: f"{x:.1f}%" if pd.notna(x) else "")
     return frame
-
-
-_monthly_lookup_full = (df.assign(month_key=lambda d: d["date"].dt.strftime("%Y-%m"))
-                         .groupby(["month_key", "operation"])["value"].sum().to_dict())
