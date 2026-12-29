@@ -1,27 +1,22 @@
-import html
 import re
 import logging
 import os
 import subprocess
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-from typing import TypedDict
 
-import gspread
 import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
-from google.oauth2.service_account import Credentials
 from config import *
 from utils.dates import now_kyiv, now_kyiv_exact
 from data.parser import *
 from data.parser import _find_month_blocks, _find_total_row, _detect_day_columns, _looks_like_operation_label, _build_day_spans, _discover_year_sheets
 from data.source import load_data
 from filters.periods import _period_bounds, _anchor_for_shift, _list_available_periods
-from ui.components import custom_metric, metric_group, approval_rate_color, approval_rate_tier, cv_color
+from ui.components import custom_metric, metric_group, approval_rate_color, approval_rate_tier, cv_color, APPROVAL_TIER_COLOR_MAP
 from analytics.metrics import _add_pct_of_month
 from analytics.metrics import *
 from analytics.anomalies import *
@@ -227,6 +222,9 @@ except Exception as exc:
     st.code(str(exc))
     st.info("Перевір: 1) Google Sheets API, 2) доступ service account, 3) secrets у Streamlit.")
     st.stop()
+
+_monthly_lookup_full = (df.assign(month_key=lambda d: d["date"].dt.strftime("%Y-%m"))
+                         .groupby(["month_key", "operation"])["value"].sum().to_dict())
 
 
 def _is_critical_warning(w: str) -> bool:
@@ -638,6 +636,73 @@ comparison_text = "  ".join(comparison_parts) if comparison_parts else "—"
 # ============================================================
 # 13. Верстка
 # ============================================================
+st.markdown(f"""
+<style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap');
+    html, body, [class*="css"] {{ font-family: 'Inter', sans-serif; }}
+    .stApp {{ background-color: {KPO_BG}; }}
+    .metric-container {{
+        background: {KPO_CARD_BG}; border: 1px solid {KPO_BORDER}; border-left: 3px solid {KPO_CYAN};
+        border-radius: 8px; padding: 0.65rem 0.9rem; margin-bottom: 0.5rem;
+        transition: border-left-color 0.15s ease; overflow: hidden; box-sizing: border-box;
+    }}
+    .metric-container:hover {{ border-left-color: {KPO_AMBER}; }}
+    .metric-group {{
+        background: {KPO_CARD_BG}; border: 1px solid {KPO_BORDER}; border-left: 3px solid {KPO_CYAN};
+        border-radius: 8px; padding: 0.55rem 0.85rem; margin-bottom: 0.5rem;
+        transition: border-left-color 0.15s ease; overflow: hidden; box-sizing: border-box;
+    }}
+    .metric-group:hover {{ border-left-color: {KPO_AMBER}; }}
+    .metric-group-title {{
+        font-size: 0.7rem !important; font-weight: 600; text-transform: uppercase;
+        letter-spacing: 0.08em; color: #b4c2d3 !important;
+        margin-bottom: 0.45rem; padding-bottom: 0.32rem; border-bottom: 1px solid {KPO_BORDER};
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }}
+    .group-metric-row {{
+        display: flex; justify-content: space-between; align-items: center;
+        padding: 0.32rem 0; gap: 0.4rem; min-width: 0;
+    }}
+    .group-metric-row + .group-metric-row {{ border-top: 1px solid rgba(31, 39, 51, 0.55); }}
+    .group-metric-label {{
+        font-size: 0.8rem !important; font-weight: 500; color: #b8c3d1 !important;
+        flex: 1 1 auto; min-width: 0; line-height: 1.3; letter-spacing: 0.01em;
+        overflow-wrap: break-word; word-break: break-word;
+    }}
+    .group-metric-value {{
+        font-family: 'JetBrains Mono', monospace; font-size: 0.9rem !important; font-weight: 700;
+        color: {KPO_TEXT} !important; text-align: right; line-height: 1.2;
+        flex: 0 0 auto; max-width: 62%; overflow: hidden; text-overflow: ellipsis;
+    }}
+    .metric-label {{
+        font-size: 0.7rem !important; font-weight: 500; text-transform: uppercase;
+        letter-spacing: 0.06em; margin-bottom: 0.3rem; color: {KPO_TEXT_MUTED} !important;
+        overflow-wrap: break-word;
+    }}
+    .metric-value {{
+        font-family: 'JetBrains Mono', monospace; font-size: 1.35rem !important; font-weight: 700;
+        line-height: 1.2; color: {KPO_TEXT} !important; overflow: hidden; text-overflow: ellipsis;
+    }}
+    .help-icon {{
+        display: inline-block; background: rgba(0, 217, 255, 0.15); border-radius: 50%;
+        width: 16px; height: 16px; text-align: center; line-height: 16px; font-size: 0.7rem;
+        color: {KPO_CYAN} !important; cursor: help; margin-left: 3px; flex-shrink: 0;
+    }}
+    .stTabs [data-baseweb="tab-list"] {{ gap: 4px; border-bottom: 1px solid {KPO_BORDER}; }}
+    .stTabs [data-baseweb="tab"] {{
+        background-color: transparent; border-radius: 6px 6px 0 0; color: {KPO_TEXT_MUTED};
+        padding: 8px 18px; font-weight: 500;
+    }}
+    .stTabs [aria-selected="true"] {{
+        background-color: {KPO_CARD_BG} !important; color: {KPO_CYAN} !important;
+        border-bottom: 2px solid {KPO_CYAN} !important;
+    }}
+    section[data-testid="stSidebar"] {{ background-color: #0e131d; border-right: 1px solid {KPO_BORDER}; }}
+    h1, h2, h3 {{ font-family: 'Inter', sans-serif; letter-spacing: -0.01em; }}
+    hr {{ border-color: {KPO_BORDER} !important; }}
+</style>
+""", unsafe_allow_html=True)
+
 def forecast_cards(title, forecast, help_base=None, help_min=None, help_max=None):
     if forecast is None: return
     c1, c2, c3 = st.columns(3)
