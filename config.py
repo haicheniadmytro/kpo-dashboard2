@@ -27,7 +27,7 @@ WEEKDAY_ORDER_UA = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"]
 
 APPROVAL_GOOD_THRESHOLD = 90
 APPROVAL_WARN_THRESHOLD = 80
-COLOR_GOOD = KPO_GREEN; COLOR_WARN = KPO_AMBER; COLOR_BAD = KPO_RED
+COLOR_GOOD = "#06d6a0"; COLOR_WARN = "#ffb703"; COLOR_BAD = "#ef476f"
 
 logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger(__name__)
