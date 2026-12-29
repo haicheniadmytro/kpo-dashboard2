@@ -36,3 +36,15 @@ def calc_stability(df, daily_avg: float, daily_values: pd.Series | None = None):
     elif cv < 30: interp = "🟡 Середня варіативність (15-30%)"
     else: interp = "🔴 Висока варіативність (>30%)"
     return std, cv, interp
+
+def _add_pct_of_month(frame, monthly_lookup, value_col="value"):
+    frame = frame.copy()
+    frame["month_key"] = frame["date"].dt.strftime("%Y-%m")
+    frame["month_total"] = [monthly_lookup.get((m, o), np.nan) for m, o in zip(frame["month_key"], frame["operation"])]
+    frame["pct_of_month"] = np.where(frame["month_total"] > 0, frame[value_col] / frame["month_total"] * 100, np.nan)
+    frame["label"] = frame["pct_of_month"].apply(lambda x: f"{x:.1f}%" if pd.notna(x) else "")
+    return frame
+
+
+_monthly_lookup_full = (df.assign(month_key=lambda d: d["date"].dt.strftime("%Y-%m"))
+                         .groupby(["month_key", "operation"])["value"].sum().to_dict())
