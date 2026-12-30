@@ -37,6 +37,7 @@ from analytics.anomalies import (
 from analytics.distribution import gaussian_kde_np, analyze_density
 from analytics.forecasts import forecast_scenarios, backtest_forecasts
 from analytics.comparisons import calc_yoy_similarity
+from analytics.period_comparison import calculate_period_comparison
 from analytics.charts import _style_line_traces
 from ui.pages.context import PageContext
 from ui.pages.overview import render as render_overview
@@ -614,44 +615,48 @@ else:
     approval_rate_val = 0; approval_rate_str = "—"; approval_rate_available = False
 
 # ============================================================
-# 12b. MoM/YoY
-# ============================================================
-comparison_parts = []
-if period_mode == "За місяцями" and len(selected_months) == 1 and operation_mode == "Тотал":
-    current_period = pd.Period(selected_months[0]); today_comp = now_kyiv(); prev_period = current_period - 1
-    _full_cur = with_data(df[(df["month"] == str(current_period)) & (df["operation"] == "Тотал") & (df["date"] <= today_comp)])
-    if not _full_cur.empty:
-        last_data_day_period = min(int(_full_cur["date"].max().day), today_comp.day)
-        if current_period.end_time <= today_comp:
-            cur_sum = _full_cur["value"].sum()
-            prev_sum = with_data(df[(df["month"] == str(prev_period)) & (df["operation"] == "Тотал")])["value"].sum()
-            delta_prev = ((cur_sum - prev_sum) / prev_sum * 100) if prev_sum > 0 else None
+# 12b. Порівняння з попереднім періодом та минулим роком
+comparison_result = {"text": "—", "help": "Порівняння недоступне для вибраного набору періодів."}
+
+if operation_mode == "Тотал":
+    if period_mode == "За місяцями" and len(selected_months) == 1:
+        selected_period = pd.Period(selected_months[0], freq="M")
+        comparison_start = selected_period.start_time.normalize()
+        comparison_full_end = selected_period.end_time.normalize()
+        comparison_end = min(comparison_full_end, pd.Timestamp(today).normalize())
+        comparison_result = calculate_period_comparison(
+            df,
+            comparison_start,
+            comparison_end,
+            period_type="month",
+            full_period_end=comparison_full_end,
+        )
+    elif period_mode == "Швидкі періоди" and custom_range is not None:
+        comparison_start, comparison_end = custom_range
+        if period_type == "custom":
+            comparison_result = calculate_period_comparison(
+                df,
+                comparison_start,
+                comparison_end,
+                period_type="custom",
+                custom=True,
+            )
         else:
-            cur_sum = _full_cur[_full_cur["date"].dt.day <= last_data_day_period]["value"].sum()
-            day_limit_prev = min(last_data_day_period, prev_period.days_in_month)
-            prev_sum = with_data(df[(df["month"] == str(prev_period)) & (df["operation"] == "Тотал")
-                                    & (df["date"].dt.day <= day_limit_prev)])["value"].sum()
-            delta_prev = ((cur_sum - prev_sum) / prev_sum * 100) if prev_sum > 0 else None
-        if delta_prev is not None: comparison_parts.append(f"Попер. міс: {delta_prev:+.1f}%")
-        prev_year_period = pd.Period(year=current_period.year - 1, month=current_period.month, freq="M")
-        has_prev_year = (df["month"] == str(prev_year_period)).any()
-        if has_prev_year:
-            if current_period.end_time <= today_comp:
-                cur_sum = _full_cur["value"].sum()
-                prev_year_sum = with_data(df[(df["month"] == str(prev_year_period)) & (df["operation"] == "Тотал")])["value"].sum()
-                delta_year = ((cur_sum - prev_year_sum) / prev_year_sum * 100) if prev_year_sum > 0 else None
-            else:
-                cur_sum = _full_cur[_full_cur["date"].dt.day <= last_data_day_period]["value"].sum()
-                day_limit_prev_year = min(last_data_day_period, prev_year_period.days_in_month)
-                prev_year_sum = with_data(df[(df["month"] == str(prev_year_period)) & (df["operation"] == "Тотал")
-                                              & (df["date"].dt.day <= day_limit_prev_year)])["value"].sum()
-                delta_year = ((cur_sum - prev_year_sum) / prev_year_sum * 100) if prev_year_sum > 0 else None
-            if delta_year is not None: comparison_parts.append(f"Мин. рік: {delta_year:+.1f}%")
+            _, comparison_full_end, _ = _period_bounds(
+                period_type, comparison_start, None
+            )
+            comparison_result = calculate_period_comparison(
+                df,
+                comparison_start,
+                comparison_end,
+                period_type=period_type,
+                full_period_end=comparison_full_end,
+            )
 
-comparison_text = "  ".join(comparison_parts) if comparison_parts else "—"
+comparison_text = comparison_result["text"]
+comparison_help = comparison_result["help"]
 
 
-# ============================================================
 # 12c. Частка дня у місяці
 # ============================================================
 # ============================================================
