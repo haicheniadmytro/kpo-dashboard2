@@ -113,7 +113,17 @@ st.set_page_config(page_title="KPO Dashboard", page_icon="📊", layout="wide")
 # Тому вибрані фільтри зберігаються; ручне F5 створює нову сесію з типовими значеннями.
 from streamlit_autorefresh import st_autorefresh
 
-st_autorefresh(interval=30 * 60 * 1000, key="dashboard_autorefresh")
+_auto_refresh_count = st_autorefresh(
+    interval=30 * 60 * 1000,
+    key="dashboard_autorefresh",
+)
+_previous_refresh_count = st.session_state.get("_previous_auto_refresh_count")
+if _previous_refresh_count is None:
+    st.session_state["_previous_auto_refresh_count"] = _auto_refresh_count
+elif _auto_refresh_count != _previous_refresh_count:
+    # Компонент уже запустив rerun: очищаємо кеш, щоб гарантовано перечитати Google Sheets.
+    st.session_state["_previous_auto_refresh_count"] = _auto_refresh_count
+    load_data.clear()
 
 try:
     _st_ver = tuple(map(int, st.__version__.split(".")[:2]))
