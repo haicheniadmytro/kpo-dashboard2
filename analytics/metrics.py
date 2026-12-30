@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import streamlit as st
 
+@st.cache_data(show_spinner=False)
 def with_data(df: pd.DataFrame) -> pd.DataFrame:
     if "has_data" not in df.columns: return df
     return df[df["has_data"]]
 
+@st.cache_data(show_spinner=False)
 def calc_busiest_weekday(df):
     df = with_data(df)
     if df.empty: return None, None
@@ -15,6 +18,7 @@ def calc_busiest_weekday(df):
     wd_avg = daily.groupby("weekday")["value"].mean()
     return wd_avg.idxmax(), wd_avg.max()
 
+@st.cache_data(show_spinner=False)
 def calc_busiest_operation(df):
     if df.empty or df["operation"].nunique() == 0: return None, None
     ops = with_data(df[df["operation"] != "Тотал"])
@@ -22,6 +26,7 @@ def calc_busiest_operation(df):
     total_by_op = ops.groupby("operation")["value"].sum()
     return total_by_op.idxmax(), total_by_op.max()
 
+@st.cache_data(show_spinner=False)
 def calc_stability(df, daily_avg: float, daily_values: pd.Series | None = None):
     # Pass a pre-aggregated daily series when it is already available.
     if daily_values is None:
@@ -38,6 +43,7 @@ def calc_stability(df, daily_avg: float, daily_values: pd.Series | None = None):
     else: interp = "🔴 Висока варіативність (>30%)"
     return std, cv, interp
 
+@st.cache_data(show_spinner=False)
 def _add_pct_of_month(frame, monthly_lookup, value_col="value"):
     frame = frame.copy()
     frame["month_key"] = frame["date"].dt.strftime("%Y-%m")
