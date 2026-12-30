@@ -8,6 +8,7 @@ import pandas as pd
 from analytics.anomalies import detect_approval_anomalies
 from analytics.distribution import gaussian_kde_np
 from filters.periods import _anchor_for_shift
+from analytics.period_comparison import _comparison_windows, calculate_period_comparison
 
 
 class PeriodRegressionTests(unittest.TestCase):
@@ -58,6 +59,59 @@ class ApprovalAnomalyTests(unittest.TestCase):
         )
         flagged = result[result["is_anomaly"]]
         self.assertIn(pd.Timestamp("2026-11-15"), set(flagged["date"]))
+
+
+
+
+class PeriodComparisonTests(unittest.TestCase):
+    def test_partial_quarter_compares_equal_elapsed_days(self):
+        previous, year = _comparison_windows(
+            pd.Timestamp("2026-10-01"),
+            pd.Timestamp("2026-12-30"),
+            "quarter",
+            pd.Timestamp("2026-12-31"),
+        )
+        self.assertEqual(previous, (pd.Timestamp("2026-07-01"), pd.Timestamp("2026-09-29")))
+        self.assertEqual(year, (pd.Timestamp("2025-10-01"), pd.Timestamp("2025-12-30")))
+
+    def test_completed_quarter_compares_full_previous_quarter(self):
+        previous, _ = _comparison_windows(
+            pd.Timestamp("2026-04-01"),
+            pd.Timestamp("2026-06-30"),
+            "quarter",
+            pd.Timestamp("2026-06-30"),
+        )
+        self.assertEqual(previous, (pd.Timestamp("2026-01-01"), pd.Timestamp("2026-03-31")))
+
+    def test_custom_range_uses_equal_length_immediately_previous_range(self):
+        previous, year = _comparison_windows(
+            pd.Timestamp("2026-12-01"),
+            pd.Timestamp("2026-12-14"),
+            "custom",
+            custom=True,
+        )
+        self.assertEqual(previous, (pd.Timestamp("2026-11-17"), pd.Timestamp("2026-11-30")))
+        self.assertEqual(year, (pd.Timestamp("2025-12-01"), pd.Timestamp("2025-12-14")))
+
+    def test_comparison_uses_only_rows_marked_as_data(self):
+        dates = pd.to_datetime([
+            "2026-12-01", "2026-12-02", "2025-12-01", "2025-12-02"
+        ])
+        frame = pd.DataFrame({
+            "date": dates,
+            "operation": ["Тотал"] * 4,
+            "value": [120.0, 80.0, 100.0, 100.0],
+            "has_data": [True, False, True, True],
+        })
+        result = calculate_period_comparison(
+            frame,
+            pd.Timestamp("2026-12-01"),
+            pd.Timestamp("2026-12-02"),
+            period_type="custom",
+            custom=True,
+        )
+        self.assertEqual(result["previous_delta_pct"], 0.0)
+        self.assertEqual(result["year_delta_pct"], 0.0)
 
 
 if __name__ == "__main__":
