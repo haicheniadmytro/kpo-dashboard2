@@ -52,11 +52,13 @@ def calculate_period_comparison(
     period_type: str,
     full_period_end: pd.Timestamp | None = None,
     custom: bool = False,
+    operation_names: list[str] | None = None,
 ) -> dict:
-    """Compare Total values with the equivalent previous period and prior-year dates.
+    """Compare selected operation values with equivalent previous and prior-year periods.
 
     Day filters are intentionally not applied here. Only source rows marked as
     having data are included, so blank calendar days do not become zero values.
+    If no operation list is supplied, the comparison uses the Total operation.
     """
     start = pd.Timestamp(start).normalize()
     end = pd.Timestamp(end).normalize()
@@ -64,14 +66,15 @@ def calculate_period_comparison(
         start, end, period_type, full_period_end, custom
     )
 
-    total = df[df["operation"] == "Тотал"].copy()
-    if "has_data" in total.columns:
-        total = total[total["has_data"].fillna(False)]
+    selected_names = ["Тотал"] if operation_names is None else list(operation_names)
+    selected = df[df["operation"].isin(selected_names)].copy()
+    if "has_data" in selected.columns:
+        selected = selected[selected["has_data"].fillna(False)]
 
     def sum_range(date_range: tuple[pd.Timestamp, pd.Timestamp]) -> float:
         range_start, range_end = date_range
-        values = total.loc[
-            total["date"].between(range_start, range_end), "value"
+        values = selected.loc[
+            selected["date"].between(range_start, range_end), "value"
         ]
         return float(pd.to_numeric(values, errors="coerce").fillna(0).sum())
 
@@ -106,6 +109,10 @@ def calculate_period_comparison(
         "help": (
             f"Попередній період: {range_label(previous_range)}. "
             f"Аналогічний період минулого року: {range_label(year_range)}. "
-            "Розрахунок за даними «Тотал», без фільтрів по днях."
+            (
+                "Розрахунок за даними «Тотал», без фільтрів по днях."
+                if selected_names == ["Тотал"]
+                else f"Розрахунок за вибраними операціями ({len(selected_names)}), без фільтрів по днях."
+            )
         ),
     }
