@@ -355,3 +355,58 @@ def render(context: PageContext) -> None:
                         ]]
                         st.dataframe(display_detail, use_container_width=True, hide_index=True)
         else: st.info("Недостатньо даних для виявлення аномалій.")
+
+        st.subheader("📉 Відхилення коефіцієнта погоджень")
+        approval_anomalies = detect_approval_anomalies(
+            filtered, window=14, threshold=3.0, min_decisions=20
+        )
+        if approval_anomalies.empty:
+            st.info(
+                "Недостатньо днів із даними або рішень для надійного аналізу "
+                "коефіцієнта погоджень."
+            )
+        else:
+            approval_points = approval_anomalies[
+                approval_anomalies["is_anomaly"]
+            ].copy()
+            if approval_points.empty:
+                st.info("Нетипових змін коефіцієнта погоджень не виявлено.")
+            else:
+                approval_points["date_str"] = approval_points["date"].dt.strftime(
+                    "%d.%m.%Y"
+                )
+                approval_points["delta_pp"] = (
+                    approval_points["approval_rate"]
+                    - approval_points["rolling_median"]
+                ).round(2)
+                approval_points = approval_points.sort_values(
+                    "date", ascending=False
+                )
+                st.caption(
+                    "Порівняння з локальною медіаною коефіцієнта погоджень. "
+                    "Враховуються лише дні щонайменше з 20 рішеннями. "
+                    "Це статистичний сигнал, а не встановлена причина."
+                )
+                st.dataframe(
+                    approval_points[
+                        [
+                            "date_str",
+                            "approval_rate",
+                            "rolling_median",
+                            "delta_pp",
+                            "decisions",
+                            "z_score",
+                        ]
+                    ].rename(
+                        columns={
+                            "date_str": "Дата",
+                            "approval_rate": "Погодження, %",
+                            "rolling_median": "Типовий рівень, %",
+                            "delta_pp": "Відхилення, в.п.",
+                            "decisions": "Рішень",
+                            "z_score": "Z-score (MAD)",
+                        }
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
