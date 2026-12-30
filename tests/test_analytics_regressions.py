@@ -90,12 +90,12 @@ class PeriodComparisonTests(unittest.TestCase):
             "custom",
             custom=True,
         )
-        self.assertEqual(previous, (pd.Timestamp("2026-11-29"), pd.Timestamp("2026-11-30")))
+        self.assertEqual(previous, (pd.Timestamp("2026-11-17"), pd.Timestamp("2026-11-30")))
         self.assertEqual(year, (pd.Timestamp("2025-12-01"), pd.Timestamp("2025-12-14")))
 
     def test_comparison_uses_only_rows_marked_as_data(self):
         dates = pd.to_datetime([
-            "2026-12-01", "2026-12-02", "2026-11-17",
+            "2026-12-01", "2026-12-02", "2026-11-29",
             "2025-12-01", "2025-12-02"
         ])
         frame = pd.DataFrame({
