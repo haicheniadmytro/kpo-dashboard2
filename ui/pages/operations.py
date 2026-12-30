@@ -49,13 +49,13 @@ def render(context: PageContext) -> None:
                     line=dict(color=total_rate_color, width=2.5, dash='dash'),
                     name=f"Загальний рівень: {total_rate:.1f}%", showlegend=True))
     
-            st.plotly_chart(fig_approval, use_container_width=True)
+            st.plotly_chart(fig_approval, width="stretch")
     
             with st.expander("📋 Таблиця по операціях", expanded=False):
                 st.dataframe(approval_by_op[["operation", "sum_true", "sum_false", "total", "approval_rate"]].rename(columns={
                     "operation": "Операція", "sum_true": "Погоджено (TRUE)", "sum_false": "Відхилено (FALSE)",
                     "total": "Всього", "approval_rate": "Коефіцієнт, %"}),
-                    use_container_width=True, hide_index=True)
+                    width="stretch", hide_index=True)
         else:
             st.info("Немає даних для розрахунку коефіцієнта погоджень за вибраний період.")
     
@@ -92,7 +92,7 @@ def render(context: PageContext) -> None:
                 fig_approval_heat.update_layout(height=heatmap_height, margin=dict(l=10, r=10, t=20, b=10))
                 fs = 12 if len(heat_rate_pivot.index) <= 12 else (10 if len(heat_rate_pivot.index) <= 24 else 8)
                 fig_approval_heat.update_traces(textfont=dict(size=fs))
-                st.plotly_chart(fig_approval_heat, use_container_width=True)
+                st.plotly_chart(fig_approval_heat, width="stretch")
                 st.caption(f"🔴 <{APPROVAL_WARN_THRESHOLD}% 🟡 {APPROVAL_WARN_THRESHOLD}-{APPROVAL_GOOD_THRESHOLD}% 🟢 >{APPROVAL_GOOD_THRESHOLD}%")
             else: st.info("Немає даних для теплової карти за вибраний період.")
         else: st.info("Немає даних для теплової карти.")
@@ -112,7 +112,7 @@ def render(context: PageContext) -> None:
             fig_ops_structure.update_traces(textposition="outside")
             fig_ops_structure.update_layout(height=360, margin=dict(l=10, r=10, t=20, b=10),
                 yaxis={"categoryorder": "total descending"})
-            st.plotly_chart(fig_ops_structure, use_container_width=True)
+            st.plotly_chart(fig_ops_structure, width="stretch")
     
             st.subheader("📈 Динаміка структури операцій по місяцях")
             ops_monthly = ops_data.groupby(["month", "operation"])["value"].sum().reset_index()
@@ -137,7 +137,7 @@ def render(context: PageContext) -> None:
                 title="Структура операцій по місяцях",
             )
             fig_stacked.update_layout(height=400, margin=dict(l=10, r=10, t=20, b=10))
-            st.plotly_chart(fig_stacked, use_container_width=True)
+            st.plotly_chart(fig_stacked, width="stretch")
     
             st.subheader("📊 Pareto аналіз операцій")
             pareto_data = ops_structure.copy().sort_values("value", ascending=False)
@@ -154,7 +154,7 @@ def render(context: PageContext) -> None:
                 yaxis=dict(title="Кількість", side="left", showgrid=True),
                 yaxis2=dict(title="Накопичувальна частка, %", overlaying="y", side="right", range=[0, 100]),
                 legend=dict(x=0.8, y=0.9), height=400, margin=dict(l=10, r=10, t=20, b=10))
-            st.plotly_chart(fig_pareto, use_container_width=True)
+            st.plotly_chart(fig_pareto, width="stretch")
     
             if operation_mode != "Тотал" and len(selected_operations) > 1:
                 st.subheader("📈 Порівняння вибраних операцій")
@@ -163,7 +163,7 @@ def render(context: PageContext) -> None:
                     title="Динаміка вибраних операцій")
                 fig_compare_ops.update_xaxes(tickformat="%d.%m", title_text="Дата")
                 fig_compare_ops.update_layout(height=400, margin=dict(l=10, r=10, t=20, b=10))
-                st.plotly_chart(fig_compare_ops, use_container_width=True)
+                st.plotly_chart(fig_compare_ops, width="stretch")
         else:
             st.info("Немає даних про окремі операції для вибраного періоду.")
     
