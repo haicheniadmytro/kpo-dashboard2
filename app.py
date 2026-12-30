@@ -269,11 +269,6 @@ def _reset_day_filters():
     st.session_state["pct_max_input"] = 100.0
 
 
-def _reset_all_filters():
-    for k in list(st.session_state.keys()):
-        if k.startswith("q_") or k == "period_mode":
-            del st.session_state[k]
-    _reset_day_filters()
 
 
 st.sidebar.header("Фільтри")
@@ -452,7 +447,7 @@ if smooth_enabled:
     smooth_window = st.sidebar.selectbox("Вікно згладжування (дні)", [3, 5, 7, 14], index=2)
 
 st.sidebar.divider()
-st.sidebar.button("🔄 Скинути всі фільтри", use_container_width=True, on_click=_reset_all_filters)
+st.sidebar.button("🔄 Скинути фільтри по днях", use_container_width=True, on_click=_reset_day_filters)
 
 
 # ============================================================
@@ -615,41 +610,44 @@ else:
 # ============================================================
 # 12b. Порівняння з попереднім періодом та минулим роком
 comparison_result = {"text": "—", "help": "Порівняння недоступне для вибраного набору періодів."}
+comparison_operations = ["Тотал"] if operation_mode == "Тотал" else selected_operations
 
-if operation_mode == "Тотал":
-    if period_mode == "За місяцями" and len(selected_months) == 1:
-        selected_period = pd.Period(selected_months[0], freq="M")
-        comparison_start = selected_period.start_time.normalize()
-        comparison_full_end = selected_period.end_time.normalize()
-        comparison_end = min(comparison_full_end, pd.Timestamp(today).normalize())
+if period_mode == "За місяцями" and len(selected_months) == 1:
+    selected_period = pd.Period(selected_months[0], freq="M")
+    comparison_start = selected_period.start_time.normalize()
+    comparison_full_end = selected_period.end_time.normalize()
+    comparison_end = min(comparison_full_end, pd.Timestamp(today).normalize())
+    comparison_result = calculate_period_comparison(
+        df,
+        comparison_start,
+        comparison_end,
+        period_type="month",
+        full_period_end=comparison_full_end,
+        operation_names=comparison_operations,
+    )
+elif period_mode == "Швидкі періоди" and custom_range is not None:
+    comparison_start, comparison_end = custom_range
+    if period_type == "custom":
         comparison_result = calculate_period_comparison(
             df,
             comparison_start,
             comparison_end,
-            period_type="month",
-            full_period_end=comparison_full_end,
+            period_type="custom",
+            custom=True,
+            operation_names=comparison_operations,
         )
-    elif period_mode == "Швидкі періоди" and custom_range is not None:
-        comparison_start, comparison_end = custom_range
-        if period_type == "custom":
-            comparison_result = calculate_period_comparison(
-                df,
-                comparison_start,
-                comparison_end,
-                period_type="custom",
-                custom=True,
-            )
-        else:
-            _, comparison_full_end, _ = _period_bounds(
-                period_type, comparison_start, None
-            )
-            comparison_result = calculate_period_comparison(
-                df,
-                comparison_start,
-                comparison_end,
-                period_type=period_type,
-                full_period_end=comparison_full_end,
-            )
+    else:
+        _, comparison_full_end, _ = _period_bounds(
+            period_type, comparison_start, None
+        )
+        comparison_result = calculate_period_comparison(
+            df,
+            comparison_start,
+            comparison_end,
+            period_type=period_type,
+            full_period_end=comparison_full_end,
+            operation_names=comparison_operations,
+        )
 
 comparison_text = comparison_result["text"]
 comparison_help = comparison_result["help"]
