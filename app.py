@@ -10,19 +10,33 @@ import plotly.express as px
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
-from config import *
+from config import (
+    SPREADSHEET_ID, KYIV_TZ, MONTHS, OPERATIONS, ALIASES,
+    WEEKDAY_UA, WEEKDAY_ORDER_UA,
+    APPROVAL_GOOD_THRESHOLD, APPROVAL_WARN_THRESHOLD,
+    COLOR_GOOD, COLOR_WARN, COLOR_BAD, logger,
+    StatisticalForecast, SeasonalForecast, DensityStatistics, SimilarityResult,
+)
 from utils.dates import now_kyiv, now_kyiv_exact
-from data.parser import *
-from data.parser import _find_month_blocks, _find_total_row, _detect_day_columns, _looks_like_operation_label, _build_day_spans, _discover_year_sheets
+from data.parser import (
+    DAY_HEADER_RE, is_empty_cell, normalize_operation, as_number,
+    parse_month_header, _find_month_blocks, _find_total_row,
+    _detect_day_columns, _looks_like_operation_label, _build_day_spans,
+    _discover_year_sheets,
+)
 from data.source import load_data
 from filters.periods import _period_bounds, _anchor_for_shift, _list_available_periods
 from ui.components import custom_metric, metric_group, approval_rate_color, approval_rate_tier, cv_color, APPROVAL_TIER_COLOR_MAP
-from analytics.metrics import _add_pct_of_month
-from analytics.metrics import *
-from analytics.anomalies import *
-from analytics.distribution import *
-from analytics.forecasts import *
-from analytics.comparisons import *
+from analytics.metrics import (
+    with_data, calc_busiest_weekday, calc_busiest_operation,
+    calc_stability, _add_pct_of_month,
+)
+from analytics.anomalies import (
+    detect_anomalies, explain_anomaly_operations, detect_approval_anomalies,
+)
+from analytics.distribution import gaussian_kde_np, analyze_density
+from analytics.forecasts import forecast_scenarios, backtest_forecasts
+from analytics.comparisons import calc_yoy_similarity
 from analytics.charts import _style_line_traces
 from ui.pages.context import PageContext
 from ui.pages.overview import render as render_overview
