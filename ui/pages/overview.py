@@ -90,7 +90,7 @@ def render(context: PageContext) -> None:
                 {"label": "Найактивніший день", "value": wd_val, "help": wd_help},
                 {"label": "Найактивніша операція", "value": op_val, "help": op_help},
                 {"label": "Порівняння", "value": comp_val,
-                 "help": "Порівняння з попереднім місяцем та аналогічним місяцем минулого року (без фільтрів по днях)",
+                 "help": comparison_help,
                  "allow_html": True},
             ]), unsafe_allow_html=True)
     
@@ -112,7 +112,7 @@ def render(context: PageContext) -> None:
             insights.append(f"📅 Найбільше навантаження — **{day_ua}** ({busiest_weekday_val:.0f} оп/день).")
         if busiest_op: insights.append(f"📈 Найактивніша операція — **{busiest_op}** ({busiest_op_val:,.0f}).")
         if peak_avg_ratio >= 2: insights.append(f"⚠️ Пік у **{peak_avg_ratio:.1f}×** перевищує середнє.")
-        if period_mode == "За місяцями" and comparison_text != "—": insights.append(f"🔄 Порівняння: {comparison_text}.")
+        if comparison_text != "—": insights.append(f"🔄 Порівняння: {comparison_text}.")
         for i in insights: st.markdown(f"- {i}")
     
         st.divider()
