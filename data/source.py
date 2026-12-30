@@ -7,8 +7,11 @@ from google.oauth2.service_account import Credentials
 
 from config import SPREADSHEET_ID, OPERATIONS, ALIASES
 from utils.dates import now_kyiv, now_kyiv_exact
-from data.parser import *
-from data.parser import _find_month_blocks, _find_total_row, _detect_day_columns, _looks_like_operation_label, _build_day_spans, _discover_year_sheets
+from data.parser import (
+    as_number, is_empty_cell, normalize_operation, parse_month_header,
+    _find_month_blocks, _find_total_row, _detect_day_columns,
+    _looks_like_operation_label, _build_day_spans, _discover_year_sheets,
+)
 
 @st.cache_resource(show_spinner=False)
 def get_client():
