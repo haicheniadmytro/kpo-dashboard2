@@ -24,7 +24,7 @@ def render(context: PageContext) -> None:
             title="Середня кількість операцій по днях тижня")
         fig_weekday_avg.update_traces(textposition="outside")
         fig_weekday_avg.update_layout(height=360, margin=dict(l=10, r=10, t=20, b=10))
-        st.plotly_chart(fig_weekday_avg, use_container_width=True)
+        st.plotly_chart(fig_weekday_avg, width="stretch")
     
         st.subheader("📅 Будні vs вихідні")
         week_data = filtered.assign(
@@ -38,7 +38,7 @@ def render(context: PageContext) -> None:
             text="text", labels={"month_label": "Місяць", "value": "Кількість", "period_type": ""})
         fig_week.update_traces(textposition="outside")
         fig_week.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
-        st.plotly_chart(fig_week, use_container_width=True)
+        st.plotly_chart(fig_week, width="stretch")
     
         st.subheader("🌡️ Теплова карта навантаження (Місяць × День тижня)")
         st.caption("ℹ️ Карта показує повний період без урахування фільтрів по днях.")
@@ -67,7 +67,7 @@ def render(context: PageContext) -> None:
         fig_heatmap.update_layout(height=heatmap_height, margin=dict(l=10, r=10, t=20, b=10))
         fs = 12 if len(heat_pivot.index) <= 12 else (10 if len(heat_pivot.index) <= 24 else 8)
         fig_heatmap.update_traces(textfont=dict(size=fs))
-        st.plotly_chart(fig_heatmap, use_container_width=True)
+        st.plotly_chart(fig_heatmap, width="stretch")
     
         st.subheader("📊 Стабільність навантаження")
         col1, col2, col3 = st.columns(3)
@@ -124,7 +124,7 @@ def render(context: PageContext) -> None:
                 fig_density.update_layout(title="Криві щільності відхилень",
                     xaxis_title="Відхилення, %", yaxis_title="Щільність", height=400,
                     margin=dict(l=10, r=10, t=40, b=10))
-                st.plotly_chart(fig_density, use_container_width=True)
+                st.plotly_chart(fig_density, width="stretch")
     
                 density_stats = analyze_density(group_names, dev_data)
                 if density_stats:
