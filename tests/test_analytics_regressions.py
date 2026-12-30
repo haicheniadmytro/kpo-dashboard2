@@ -95,13 +95,14 @@ class PeriodComparisonTests(unittest.TestCase):
 
     def test_comparison_uses_only_rows_marked_as_data(self):
         dates = pd.to_datetime([
-            "2026-12-01", "2026-12-02", "2025-12-01", "2025-12-02"
+            "2026-12-01", "2026-12-02", "2026-11-17",
+            "2025-12-01", "2025-12-02"
         ])
         frame = pd.DataFrame({
             "date": dates,
-            "operation": ["Тотал"] * 4,
-            "value": [120.0, 80.0, 100.0, 100.0],
-            "has_data": [True, False, True, True],
+            "operation": ["Тотал"] * 5,
+            "value": [120.0, 80.0, 120.0, 100.0, 100.0],
+            "has_data": [True, False, True, True, True],
         })
         result = calculate_period_comparison(
             frame,
@@ -111,7 +112,7 @@ class PeriodComparisonTests(unittest.TestCase):
             custom=True,
         )
         self.assertEqual(result["previous_delta_pct"], 0.0)
-        self.assertEqual(result["year_delta_pct"], 0.0)
+        self.assertEqual(result["year_delta_pct"], -40.0)
 
 
 if __name__ == "__main__":
