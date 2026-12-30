@@ -108,7 +108,7 @@ def render(context: PageContext) -> None:
                         labels={"month_label": "Місяць", "operations": "Кількість"},
                     )
                     fig_year_ops.update_layout(height=340, margin=dict(l=10, r=10, t=15, b=10))
-                    st.plotly_chart(fig_year_ops, use_container_width=True)
+                    st.plotly_chart(fig_year_ops, width="stretch")
                 with chart_col2:
                     st.markdown("**Коефіцієнт погоджень за місяцями**")
                     approval_monthly = monthly.dropna(subset=["approval_rate"])
@@ -118,7 +118,7 @@ def render(context: PageContext) -> None:
                             labels={"month_label": "Місяць", "approval_rate": "Погодження, %"},
                         )
                         fig_year_approval.update_layout(height=340, margin=dict(l=10, r=10, t=15, b=10))
-                        st.plotly_chart(fig_year_approval, use_container_width=True)
+                        st.plotly_chart(fig_year_approval, width="stretch")
                     else:
                         st.info("Недостатньо даних для розрахунку коефіцієнта погоджень.")
     
@@ -156,7 +156,7 @@ def render(context: PageContext) -> None:
                         labels={"Кількість": "Кількість операцій"},
                     )
                     fig_top_ops.update_layout(height=max(260, 42 * len(top_ops)), margin=dict(l=10, r=10, t=15, b=10))
-                    st.plotly_chart(fig_top_ops, use_container_width=True)
+                    st.plotly_chart(fig_top_ops, width="stretch")
     
                 if prev_year_data.empty:
                     st.info(f"Для порівняння з {prev_year} роком немає достатніх даних.")
