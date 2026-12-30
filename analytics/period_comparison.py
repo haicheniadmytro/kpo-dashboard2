@@ -109,7 +109,7 @@ def calculate_period_comparison(
         "help": (
             f"Попередній період: {range_label(previous_range)}. "
             f"Аналогічний період минулого року: {range_label(year_range)}. "
-            (
+            + (
                 "Розрахунок за даними «Тотал», без фільтрів по днях."
                 if selected_names == ["Тотал"]
                 else f"Розрахунок за вибраними операціями ({len(selected_names)}), без фільтрів по днях."
