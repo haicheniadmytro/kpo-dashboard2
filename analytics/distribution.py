@@ -29,6 +29,7 @@ def gaussian_kde_np(data, x_grid, bandwidth=None):
     max_elements = 1_000_000
     grid_chunk = max(1, min(len(x_grid), int(np.sqrt(max_elements))))
     data_chunk = max(1, max_elements // grid_chunk)
+    scale = n * bandwidth * np.sqrt(2 * np.pi)
     for grid_start in range(0, len(x_grid), grid_chunk):
         grid_stop = min(grid_start + grid_chunk, len(x_grid))
         grid_part = x_grid[grid_start:grid_stop]
