@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import pandas as pd
+
+from filters.periods import _anchor_for_shift, _period_bounds
+
+
+def _comparison_windows(
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    period_type: str,
+    full_period_end: pd.Timestamp | None = None,
+    custom: bool = False,
+) -> tuple[tuple[pd.Timestamp, pd.Timestamp], tuple[pd.Timestamp, pd.Timestamp]]:
+    """Build equal-progress previous-period and calendar-year comparison windows."""
+    start = pd.Timestamp(start).normalize()
+    end = pd.Timestamp(end).normalize()
+
+    if custom:
+        duration = end - start
+        previous_end = start - pd.Timedelta(days=1)
+        previous_start = previous_end - duration
+    else:
+        previous_anchor = _anchor_for_shift(period_type, start, 1)
+        previous_start, previous_full_end, _ = _period_bounds(
+            period_type, previous_anchor, None
+        )
+        previous_start = pd.Timestamp(previous_start).normalize()
+        previous_full_end = pd.Timestamp(previous_full_end).normalize()
+
+        if full_period_end is None:
+            _, full_period_end, _ = _period_bounds(period_type, start, None)
+        full_period_end = pd.Timestamp(full_period_end).normalize()
+
+        # For an unfinished period, compare the same elapsed number of calendar
+        # days from the beginning of the previous period, not its full duration.
+        if end < full_period_end:
+            elapsed = end - start
+            previous_end = min(previous_full_end, previous_start + elapsed)
+        else:
+            previous_end = previous_full_end
+
+    year_start = start - pd.DateOffset(years=1)
+    year_end = end - pd.DateOffset(years=1)
+    return (previous_start, previous_end), (year_start, year_end)
+
+
+def calculate_period_comparison(
+    df: pd.DataFrame,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    period_type: str,
+    full_period_end: pd.Timestamp | None = None,
+    custom: bool = False,
+) -> dict:
+    """Compare Total values with the equivalent previous period and prior-year dates.
+
+    Day filters are intentionally not applied here. Only source rows marked as
+    having data are included, so blank calendar days do not become zero values.
+    """
+    start = pd.Timestamp(start).normalize()
+    end = pd.Timestamp(end).normalize()
+    previous_range, year_range = _comparison_windows(
+        start, end, period_type, full_period_end, custom
+    )
+
+    total = df[df["operation"] == "Тотал"].copy()
+    if "has_data" in total.columns:
+        total = total[total["has_data"].fillna(False)]
+
+    def sum_range(date_range: tuple[pd.Timestamp, pd.Timestamp]) -> float:
+        range_start, range_end = date_range
+        values = total.loc[
+            total["date"].between(range_start, range_end), "value"
+        ]
+        return float(pd.to_numeric(values, errors="coerce").fillna(0).sum())
+
+    current_sum = sum_range((start, end))
+    previous_sum = sum_range(previous_range)
+    year_sum = sum_range(year_range)
+
+    previous_delta = (
+        (current_sum - previous_sum) / previous_sum * 100.0
+        if previous_sum > 0 else None
+    )
+    year_delta = (
+        (current_sum - year_sum) / year_sum * 100.0
+        if year_sum > 0 else None
+    )
+
+    parts = []
+    if previous_delta is not None:
+        parts.append(f"Попер. період: {previous_delta:+.1f}%")
+    if year_delta is not None:
+        parts.append(f"Мин. рік: {year_delta:+.1f}%")
+
+    def range_label(date_range: tuple[pd.Timestamp, pd.Timestamp]) -> str:
+        return "–".join(d.strftime("%d.%m.%Y") for d in date_range)
+
+    return {
+        "text": "  ".join(parts) if parts else "—",
+        "previous_delta_pct": previous_delta,
+        "year_delta_pct": year_delta,
+        "previous_range": previous_range,
+        "year_range": year_range,
+        "help": (
+            f"Попередній період: {range_label(previous_range)}. "
+            f"Аналогічний період минулого року: {range_label(year_range)}. "
+            "Розрахунок за даними «Тотал», без фільтрів по днях."
+        ),
+    }
