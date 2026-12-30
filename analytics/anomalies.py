@@ -17,14 +17,24 @@ def detect_anomalies(df: pd.DataFrame, window: int = 14, threshold: float = 3.0)
         if len(group) < 3: continue
         g = group.sort_values("date").copy()
         g["rolling_median"] = g["value"].rolling(window=window, min_periods=1, center=True).median()
-        g["rolling_mad"] = g["value"].rolling(window=window, min_periods=1, center=True).apply(
-            lambda x: np.median(np.abs(x - np.median(x))) if len(x) > 1 else 0)
-        g["z_score"] = (g["value"] - g["rolling_median"]) / (g["rolling_mad"] * 1.4826).replace(0, 1)
-        g["is_anomaly"] = abs(g["z_score"]) > threshold
+        g["rolling_mad"] = g["value"].rolling(
+            window=window, min_periods=1, center=True
+        ).apply(
+            lambda values: np.median(np.abs(values - np.median(values)))
+            if len(values) > 1 else 0,
+            raw=True,
+        )
+        # A zero MAD is common in stable daily series. Use a small relative
+        # floor instead of replacing zero with 1, which overstates small changes.
+        scale_floor = g["rolling_median"].abs() * 0.02
+        scale = (g["rolling_mad"] * 1.4826).clip(lower=scale_floor)
+        scale = scale.clip(lower=1.0)
+        g["z_score"] = (g["value"] - g["rolling_median"]) / scale
+        g["is_anomaly"] = g["z_score"].abs() > threshold
         out.append(g)
     if not out: return pd.DataFrame()
     result = pd.concat(out, ignore_index=True)
-    return result[result["value"] > 0]
+    return result
 
 @st.cache_data(show_spinner=False)
 def explain_anomaly_operations(
