@@ -39,10 +39,22 @@ def _anchor_for_shift(period_type, anchor, shift):
     if period_type == "day": return anchor - pd.Timedelta(days=shift)
     if period_type == "week": return anchor - pd.Timedelta(weeks=shift)
     if period_type == "decade":
-        for _ in range(shift):
-            if anchor.day <= 10: anchor = anchor.replace(day=1) - pd.Timedelta(days=1)
-            elif anchor.day <= 20: anchor = anchor.replace(day=10)
-            else: anchor = anchor.replace(day=20)
+        direction = 1 if shift > 0 else -1
+        for _ in range(abs(shift)):
+            if direction > 0:  # Previous decade
+                if anchor.day <= 10:
+                    anchor = anchor.replace(day=1) - pd.Timedelta(days=1)
+                elif anchor.day <= 20:
+                    anchor = anchor.replace(day=1)
+                else:
+                    anchor = anchor.replace(day=11)
+            else:  # Next decade
+                if anchor.day <= 10:
+                    anchor = anchor.replace(day=11)
+                elif anchor.day <= 20:
+                    anchor = anchor.replace(day=21)
+                else:
+                    anchor = anchor.replace(day=1) + pd.offsets.MonthBegin(1)
         return anchor
     if period_type == "month": return (pd.Period(anchor, freq="M") - shift).end_time.normalize()
     if period_type == "quarter": return (pd.Period(anchor, freq="Q") - shift).start_time.normalize()
