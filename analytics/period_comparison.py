@@ -93,8 +93,17 @@ def calculate_period_comparison(
 
     current_calendar_days = (end - start).days + 1
     previous_calendar_days = (previous_range[1] - previous_range[0]).days + 1
-    current_daily_avg = current_sum / current_calendar_days if current_calendar_days else 0.0
-    previous_daily_avg = previous_sum / previous_calendar_days if previous_calendar_days else 0.0
+
+    def count_data_days(date_range: tuple[pd.Timestamp, pd.Timestamp]) -> int:
+        range_start, range_end = date_range
+        return int(selected.loc[
+            selected["date"].between(range_start, range_end), "date"
+        ].nunique())
+
+    current_data_days = count_data_days((start, end))
+    previous_data_days = count_data_days(previous_range)
+    current_daily_avg = current_sum / current_data_days if current_data_days else 0.0
+    previous_daily_avg = previous_sum / previous_data_days if previous_data_days else 0.0
     previous_daily_delta = (
         (current_daily_avg - previous_daily_avg) / previous_daily_avg * 100.0
         if previous_daily_avg > 0 else None
@@ -117,13 +126,16 @@ def calculate_period_comparison(
         "previous_daily_delta_pct": previous_daily_delta,
         "current_calendar_days": current_calendar_days,
         "previous_calendar_days": previous_calendar_days,
+        "current_data_days": current_data_days,
+        "previous_data_days": previous_data_days,
         "year_delta_pct": year_delta,
         "previous_range": previous_range,
         "year_range": year_range,
         "help": (
             f"Попередній період: {range_label(previous_range)} "
             f"({previous_calendar_days} календарних днів); поточний період — "
-            f"{current_calendar_days} календарних днів. "
+            f"{current_calendar_days} календарних днів. Середнє за день рахується "
+            f"лише за {current_data_days} і {previous_data_days} датами з даними відповідно. "
             f"Аналогічний період минулого року: {range_label(year_range)}. "
             + (
                 "Розрахунок за даними «Тотал», без фільтрів по днях."
