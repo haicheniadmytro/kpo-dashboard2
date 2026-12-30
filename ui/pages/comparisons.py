@@ -118,7 +118,7 @@ def render(context: PageContext) -> None:
                                     if ma['approval'] is not None and mb['approval'] is not None else "—"},
                             ]
                             st.markdown(f"**A** = `{label_a}` &nbsp;·&nbsp; **B** = `{label_b}`")
-                            st.dataframe(pd.DataFrame(comp_rows), use_container_width=True, hide_index=True)
+                            st.dataframe(pd.DataFrame(comp_rows), width="stretch", hide_index=True)
                     else:
                         st.info("ℹ️ Дельта доступна лише при порівнянні **2 періодів**. Для 3+ — окремі таблиці метрик.")
                         for row_start in range(0, n_periods, 3):
@@ -137,7 +137,7 @@ def render(context: PageContext) -> None:
                                             {"Метрика": "Днів", "Значення": f"{m['days']}"},
                                             {"Метрика": "Погодж., %", "Значення": f"{m['approval']:.1f}%" if m['approval'] is not None else "—"},
                                         ]
-                                        st.dataframe(pd.DataFrame(compact), use_container_width=True, hide_index=True)
+                                        st.dataframe(pd.DataFrame(compact), width="stretch", hide_index=True)
     
                     daily_data = []
                     for p, lbl, m in zip(periods, labels, metrics):
@@ -157,7 +157,7 @@ def render(context: PageContext) -> None:
                             labels={"day": "День місяця", "value": "Кількість", "period": "Період"},
                             title="Порівняння по днях місяця (Тотал)")
                         fig_compare.update_layout(height=420, margin=dict(l=10, r=10, t=40, b=10))
-                        st.plotly_chart(fig_compare, use_container_width=True)
+                        st.plotly_chart(fig_compare, width="stretch")
     
                     ops_data_dict = {}
                     for p, lbl, m in zip(periods, labels, metrics):
@@ -175,6 +175,6 @@ def render(context: PageContext) -> None:
                             labels={"operation": "Операція", "Кількість": "Кількість"},
                             title="Порівняння операцій між періодами")
                         fig_ops_cmp.update_layout(height=420, margin=dict(l=10, r=10, t=20, b=10))
-                        st.plotly_chart(fig_ops_cmp, use_container_width=True)
+                        st.plotly_chart(fig_ops_cmp, width="stretch")
     
     
