@@ -117,9 +117,25 @@ def render(context: PageContext) -> None:
             st.subheader("📈 Динаміка структури операцій по місяцях")
             ops_monthly = ops_data.groupby(["month", "operation"])["value"].sum().reset_index()
             ops_monthly["month_label"] = ops_monthly["month"].apply(lambda x: pd.Period(x).strftime("%m.%Y"))
-            fig_stacked = px.bar(ops_monthly, x="month_label", y="value", color="operation", barmode="stack",
+
+            # Keep one consistent stack/legend order across all months:
+            # operations with the largest total volume in the selected period come first.
+            operation_order = (
+                ops_monthly.groupby("operation")["value"]
+                .sum()
+                .sort_values(ascending=False, kind="stable")
+                .index.tolist()
+            )
+            fig_stacked = px.bar(
+                ops_monthly,
+                x="month_label",
+                y="value",
+                color="operation",
+                barmode="stack",
+                category_orders={"operation": operation_order},
                 labels={"month_label": "Місяць", "value": "Кількість", "operation": "Операція"},
-                title="Структура операцій по місяцях")
+                title="Структура операцій по місяцях",
+            )
             fig_stacked.update_layout(height=400, margin=dict(l=10, r=10, t=20, b=10))
             st.plotly_chart(fig_stacked, use_container_width=True)
     
