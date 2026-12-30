@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import streamlit as st
 from config import SimilarityResult, COLOR_GOOD, COLOR_WARN, COLOR_BAD
 
+@st.cache_data(show_spinner=False)
 def calc_yoy_similarity(cur_series: pd.Series, prev_series: pd.Series, min_points: int = 3, key_mode: str = "mm-dd") -> SimilarityResult | None:
     """
     Рахує подібність між поточним рядом та аналогічним торішнім рядом.
