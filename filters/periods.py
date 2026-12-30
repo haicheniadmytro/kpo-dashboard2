@@ -49,7 +49,11 @@ def _anchor_for_shift(period_type, anchor, shift):
     if period_type == "halfyear":
         cur_h_start = _period_bounds("halfyear", anchor, None)[0]
         return cur_h_start - pd.DateOffset(months=6 * shift)
-    if period_type == "year": return pd.Timestamp(year=anchor.year - shift, month=anchor.month, day=anchor.day)
+    if period_type == "year":
+        target_year = anchor.year - shift
+        target_month = anchor.month
+        last_day = pd.Period(year=target_year, month=target_month, freq="M").days_in_month
+        return pd.Timestamp(year=target_year, month=target_month, day=min(anchor.day, last_day))
     return anchor
 
 def _list_available_periods(period_type, df_dates, today=None):
