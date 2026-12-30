@@ -177,7 +177,7 @@ def render(context: PageContext) -> None:
                     )
                     st.dataframe(
                         backtest_summary.round({"MAE": 1, "sMAPE, %": 1, "Середнє зміщення": 1}),
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True,
                         column_config={
                             "Модель": st.column_config.TextColumn(
@@ -219,7 +219,7 @@ def render(context: PageContext) -> None:
                     st.markdown("**Точність залежно від дня місяця**")
                     st.dataframe(
                         checkpoint_summary.round({"MAE": 1, "sMAPE, %": 1}),
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True,
                         column_config={
                             "Модель": st.column_config.TextColumn(
@@ -257,7 +257,7 @@ def render(context: PageContext) -> None:
                         details = details.round(1)
                         st.dataframe(
                             details,
-                            use_container_width=True,
+                            width="stretch",
                             hide_index=True,
                             column_config={
                                 "Місяць": st.column_config.TextColumn(
@@ -374,6 +374,6 @@ def render(context: PageContext) -> None:
             hovermode="x unified", annotations=small_annotations)
         fig_overview.update_xaxes(tickformat="%d.%m", title_text="Дата")
         fig_overview.update_yaxes(title_text="Кількість", range=[0, y_max])
-        st.plotly_chart(fig_overview, use_container_width=True)
+        st.plotly_chart(fig_overview, width="stretch")
     
     
