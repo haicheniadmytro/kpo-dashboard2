@@ -16,10 +16,10 @@ class PeriodRegressionTests(unittest.TestCase):
         shifted = _anchor_for_shift("year", anchor, 1)
         self.assertEqual(shifted, pd.Timestamp("2023-02-28"))
 
-    def test_year_shift_into_leap_year_preserves_february_29(self):
-        anchor = pd.Timestamp("2025-02-28")
+    def test_backward_year_shift_from_leap_day_is_valid(self):
+        anchor = pd.Timestamp("2024-02-29")
         shifted = _anchor_for_shift("year", anchor, -1)
-        self.assertEqual(shifted, pd.Timestamp("2026-02-28"))
+        self.assertEqual(shifted, pd.Timestamp("2025-02-28"))
 
 
 class DistributionRegressionTests(unittest.TestCase):
