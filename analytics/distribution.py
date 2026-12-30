@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import streamlit as st
 from config import DensityStatistics
 
+@st.cache_data(show_spinner=False)
 def gaussian_kde_np(data, x_grid, bandwidth=None):
     data = np.asarray(data, dtype=float)
     data = data[np.isfinite(data)]
@@ -20,16 +22,25 @@ def gaussian_kde_np(data, x_grid, bandwidth=None):
     if bandwidth is None or not np.isfinite(bandwidth) or bandwidth <= 0:
         raise ValueError("bandwidth має бути додатним скінченним числом")
 
-    # Chunk the grid to cap peak memory for unusually long histories.
-    result = np.empty_like(x_grid, dtype=float)
-    chunk_size = max(1, min(len(x_grid), 1_000_000 // max(n, 1)))
-    scale = n * bandwidth * np.sqrt(2 * np.pi)
-    for start in range(0, len(x_grid), chunk_size):
-        stop = min(start + chunk_size, len(x_grid))
-        u = (x_grid[start:stop, None] - data[None, :]) / bandwidth
-        result[start:stop] = np.exp(-0.5 * u * u).sum(axis=1) / scale
+    # Chunk both axes so peak temporary memory stays bounded even when
+    # both the sample and evaluation grid become large. The calculation
+    # remains the exact Gaussian sum (no histogram approximation).
+    result = np.zeros(len(x_grid), dtype=float)
+    max_elements = 1_000_000
+    grid_chunk = max(1, min(len(x_grid), int(np.sqrt(max_elements))))
+    data_chunk = max(1, max_elements // grid_chunk)
+    for grid_start in range(0, len(x_grid), grid_chunk):
+        grid_stop = min(grid_start + grid_chunk, len(x_grid))
+        grid_part = x_grid[grid_start:grid_stop]
+        partial = np.zeros(len(grid_part), dtype=float)
+        for data_start in range(0, n, data_chunk):
+            data_part = data[data_start:data_start + data_chunk]
+            u = (grid_part[:, None] - data_part[None, :]) / bandwidth
+            partial += np.exp(-0.5 * u * u).sum(axis=1)
+        result[grid_start:grid_stop] = partial / scale
     return result
 
+@st.cache_data(show_spinner=False)
 def analyze_density(group_names: list[str], dev_data: list[np.ndarray]) -> dict[str, DensityStatistics]:
     stats = {}
     for name, data in zip(group_names, dev_data):
