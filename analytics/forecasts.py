@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import streamlit as st
 from config import StatisticalForecast, SeasonalForecast
 from utils.dates import now_kyiv
 from analytics.metrics import with_data
 
+@st.cache_data(show_spinner=False)
 def forecast_scenarios(df: pd.DataFrame, current_month: str, as_of=None) -> tuple[StatisticalForecast | None, SeasonalForecast | None]:
     if df.empty or current_month not in df["month"].values: return None, None
     current_period = pd.Period(current_month)
@@ -66,6 +68,7 @@ def forecast_scenarios(df: pd.DataFrame, current_month: str, as_of=None) -> tupl
             }
     return stat_forecast, season_forecast
 
+@st.cache_data(show_spinner=False)
 def backtest_forecasts(
     data: pd.DataFrame,
     lookback_months: int = 12,
