@@ -109,15 +109,11 @@ APP_VERSION, ALL_CHANGES = _load_changelog()
 # ============================================================
 st.set_page_config(page_title="KPO Dashboard", page_icon="📊", layout="wide")
 
-# Автоматичне оновлення всієї сторінки кожні 30 хвилин без сторонніх залежностей.
-st.components.v1.html(
-    """
-    <script>
-      window.setTimeout(() => window.parent.location.reload(), 30 * 60 * 1000);
-    </script>
-    """,
-    height=0,
-)
+# Автооновлення запускає rerun у межах поточної Streamlit-сесії.
+# Тому вибрані фільтри зберігаються; ручне F5 створює нову сесію з типовими значеннями.
+from streamlit_autorefresh import st_autorefresh
+
+st_autorefresh(interval=30 * 60 * 1000, key="dashboard_autorefresh")
 
 try:
     _st_ver = tuple(map(int, st.__version__.split(".")[:2]))
