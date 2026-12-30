@@ -91,9 +91,20 @@ def calculate_period_comparison(
         if year_sum > 0 else None
     )
 
+    current_calendar_days = (end - start).days + 1
+    previous_calendar_days = (previous_range[1] - previous_range[0]).days + 1
+    current_daily_avg = current_sum / current_calendar_days if current_calendar_days else 0.0
+    previous_daily_avg = previous_sum / previous_calendar_days if previous_calendar_days else 0.0
+    previous_daily_delta = (
+        (current_daily_avg - previous_daily_avg) / previous_daily_avg * 100.0
+        if previous_daily_avg > 0 else None
+    )
+
     parts = []
     if previous_delta is not None:
         parts.append(f"Попер. період: {previous_delta:+.1f}%")
+    if previous_daily_delta is not None and current_calendar_days != previous_calendar_days:
+        parts.append(f"Сер./день: {previous_daily_delta:+.1f}%")
     if year_delta is not None:
         parts.append(f"Мин. рік: {year_delta:+.1f}%")
 
@@ -103,11 +114,16 @@ def calculate_period_comparison(
     return {
         "text": "  ".join(parts) if parts else "—",
         "previous_delta_pct": previous_delta,
+        "previous_daily_delta_pct": previous_daily_delta,
+        "current_calendar_days": current_calendar_days,
+        "previous_calendar_days": previous_calendar_days,
         "year_delta_pct": year_delta,
         "previous_range": previous_range,
         "year_range": year_range,
         "help": (
-            f"Попередній період: {range_label(previous_range)}. "
+            f"Попередній період: {range_label(previous_range)} "
+            f"({previous_calendar_days} календарних днів); поточний період — "
+            f"{current_calendar_days} календарних днів. "
             f"Аналогічний період минулого року: {range_label(year_range)}. "
             + (
                 "Розрахунок за даними «Тотал», без фільтрів по днях."
