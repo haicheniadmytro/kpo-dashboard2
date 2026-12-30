@@ -107,23 +107,15 @@ APP_VERSION, ALL_CHANGES = _load_changelog()
 # ============================================================
 # 1. Конфігурація
 # ============================================================
-st.set_page_config(page_title="KPO Dashboard", page_icon="📊", layout="wide")
-
-# Автооновлення запускає rerun у межах поточної Streamlit-сесії.
-# Тому вибрані фільтри зберігаються; ручне F5 створює нову сесію з типовими значеннями.
-from streamlit_autorefresh import st_autorefresh
-
-_auto_refresh_count = st_autorefresh(
-    interval=30 * 60 * 1000,
-    key="dashboard_autorefresh",
+# Вбудований таймер Streamlit запускає повний rerun у тій самій сесії.
+# Кеш даних має TTL 5 хв, тому до 30-хвилинного rerun він гарантовано спливає.
+# Вибрані фільтри зберігаються; ручне F5 створює нову сесію з типовими значеннями.
+st.set_page_config(
+    page_title="KPO Dashboard",
+    page_icon="📊",
+    layout="wide",
+    run_every="30m",
 )
-_previous_refresh_count = st.session_state.get("_previous_auto_refresh_count")
-if _previous_refresh_count is None:
-    st.session_state["_previous_auto_refresh_count"] = _auto_refresh_count
-elif _auto_refresh_count != _previous_refresh_count:
-    # Компонент уже запустив rerun: очищаємо кеш, щоб гарантовано перечитати Google Sheets.
-    st.session_state["_previous_auto_refresh_count"] = _auto_refresh_count
-    load_data.clear()
 
 try:
     _st_ver = tuple(map(int, st.__version__.split(".")[:2]))
