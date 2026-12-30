@@ -93,6 +93,39 @@ class PeriodComparisonTests(unittest.TestCase):
         self.assertEqual(previous, (pd.Timestamp("2026-11-17"), pd.Timestamp("2026-11-30")))
         self.assertEqual(year, (pd.Timestamp("2025-12-01"), pd.Timestamp("2025-12-14")))
 
+    def test_comparison_sums_selected_operations_and_excludes_total(self):
+        dates = pd.to_datetime([
+            "2026-12-01", "2026-12-01",
+            "2026-11-17", "2026-11-17",
+            "2025-12-01", "2025-12-01",
+        ])
+        frame = pd.DataFrame({
+            "date": dates,
+            "operation": ["Операція А", "Операція Б"] * 3,
+            "value": [100.0, 50.0, 40.0, 60.0, 75.0, 75.0],
+            "has_data": [True] * 6,
+        })
+        # Total rows must not be included when a specific operation set is selected.
+        total_rows = pd.DataFrame({
+            "date": pd.to_datetime(["2026-12-01", "2026-11-17", "2025-12-01"]),
+            "operation": ["Тотал"] * 3,
+            "value": [9999.0] * 3,
+            "has_data": [True] * 3,
+        })
+        frame = pd.concat([frame, total_rows], ignore_index=True)
+
+        result = calculate_period_comparison(
+            frame,
+            pd.Timestamp("2026-12-01"),
+            pd.Timestamp("2026-12-01"),
+            period_type="custom",
+            custom=True,
+            operation_names=["Операція А", "Операція Б"],
+        )
+        self.assertAlmostEqual(result["previous_delta_pct"], 50.0)
+        self.assertAlmostEqual(result["year_delta_pct"], 0.0)
+        self.assertIn("вибраними операціями (2)", result["help"])
+
     def test_comparison_uses_only_rows_marked_as_data(self):
         dates = pd.to_datetime([
             "2026-12-01", "2026-12-02", "2026-11-29",
