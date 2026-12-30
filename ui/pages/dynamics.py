@@ -120,7 +120,7 @@ def render(context: PageContext) -> None:
                     )
     
         fig_daily_detailed.update_layout(height=440, hovermode="x unified", margin=dict(l=10, r=10, t=40, b=10))
-        st.plotly_chart(fig_daily_detailed, use_container_width=True)
+        st.plotly_chart(fig_daily_detailed, width="stretch")
     
         if prev_year_range is not None:
             if operation_mode == "Тотал":
@@ -178,7 +178,7 @@ def render(context: PageContext) -> None:
                     marker=dict(size=6, opacity=0.6))
     
             fig_yoy.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
-            st.plotly_chart(fig_yoy, use_container_width=True)
+            st.plotly_chart(fig_yoy, width="stretch")
     
             if compare_prev_year and prev_yoy_monthly is not None and latest_year is not None:
                 cur_yoy_s = yoy_monthly[yoy_monthly["year"] == latest_year].set_index("month_num")["value"]
@@ -222,7 +222,7 @@ def render(context: PageContext) -> None:
                         line=dict(width=1.8, dash="dash"), opacity=0.55, marker=dict(size=5, opacity=0.55),
                     )
             fig_yoy_ops.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
-            st.plotly_chart(fig_yoy_ops, use_container_width=True)
+            st.plotly_chart(fig_yoy_ops, width="stretch")
     
             if compare_prev_year and not prev_ops_yoy.empty:
                 for op_name in selected_operations:
@@ -253,7 +253,7 @@ def render(context: PageContext) -> None:
                     marker=dict(size=6, opacity=0.5))
             fig_cum.update_xaxes(tickformat="%d.%m", title_text="Дата")
             fig_cum.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
-            st.plotly_chart(fig_cum, use_container_width=True)
+            st.plotly_chart(fig_cum, width="stretch")
     
             if prev_year_range is not None:
                 cur_cum_s = cumsum.set_index("date")["cumulative"]
@@ -287,7 +287,7 @@ def render(context: PageContext) -> None:
                     )
             fig_cum.update_xaxes(tickformat="%d.%m", title_text="Дата")
             fig_cum.update_layout(height=380, margin=dict(l=10, r=10, t=20, b=10))
-            st.plotly_chart(fig_cum, use_container_width=True)
+            st.plotly_chart(fig_cum, width="stretch")
     
             if prev_year_range is not None:
                 for op_name in selected_operations:
@@ -313,7 +313,7 @@ def render(context: PageContext) -> None:
                     column_config={"date_str": "Дата", "value": "Значення", "rolling_median": "Медіана (14 днів)",
                                    "deviation": "Відхилення, %", "type": "Тип",
                                    "z_score": st.column_config.NumberColumn("Z-score (MAD)", help="Кількість MAD від медіани")},
-                    use_container_width=True, hide_index=True)
+                    width="stretch", hide_index=True)
             else: st.info("Аномальних днів не виявлено.")
     
             if not anomaly_points.empty:
@@ -353,7 +353,7 @@ def render(context: PageContext) -> None:
                             "Операція", "Факт", "Типовий рівень", "Відхилення",
                             "Відхилення, %", "Днів в базі", "Частка абсолютного відхилення, %"
                         ]]
-                        st.dataframe(display_detail, use_container_width=True, hide_index=True)
+                        st.dataframe(display_detail, width="stretch", hide_index=True)
         else: st.info("Недостатньо даних для виявлення аномалій.")
 
         st.subheader("📉 Відхилення коефіцієнта погоджень")
@@ -438,6 +438,6 @@ def render(context: PageContext) -> None:
                             format="%+.2f",
                         ),
                     },
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
