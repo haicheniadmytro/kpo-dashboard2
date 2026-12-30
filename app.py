@@ -275,7 +275,7 @@ st.sidebar.header("Фільтри")
 
 # Річні підсумки доступні для поточного року з 20 грудня.
 _year_summary_selected = None
-if st.sidebar.button("📅 Підсумки року", use_container_width=True, key="open_year_summary_picker"):
+if st.sidebar.button("📅 Підсумки року", width="stretch", key="open_year_summary_picker"):
     st.session_state["show_year_summary_picker"] = True
 
 if st.session_state.get("show_year_summary_picker", False):
@@ -284,7 +284,7 @@ if st.session_state.get("show_year_summary_picker", False):
         if int(y) < today.year or (int(y) == today.year and (today.month, today.day) >= (12, 20))
     )
     if _available_summary_years:
-        if st.sidebar.button("Закрити вкладку підсумків", use_container_width=True, key="close_year_summary"):
+        if st.sidebar.button("Закрити вкладку підсумків", width="stretch", key="close_year_summary"):
             st.session_state.pop("year_summary_year", None)
             st.session_state["show_year_summary_picker"] = False
             st.rerun()
@@ -447,7 +447,7 @@ if smooth_enabled:
     smooth_window = st.sidebar.selectbox("Вікно згладжування (дні)", [3, 5, 7, 14], index=2)
 
 st.sidebar.divider()
-st.sidebar.button("🔄 Скинути фільтри по днях", use_container_width=True, on_click=_reset_day_filters)
+st.sidebar.button("🔄 Скинути фільтри по днях", width="stretch", on_click=_reset_day_filters)
 
 
 # ============================================================
@@ -797,7 +797,7 @@ with st.expander(_technical_label, expanded=False):
 
     st.markdown("**Діагностика розпізнавання таблиці**")
     if load_debug_info:
-        st.dataframe(pd.DataFrame(load_debug_info), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(load_debug_info), width="stretch", hide_index=True)
     else:
         st.info("Немає даних діагностики.")
 
