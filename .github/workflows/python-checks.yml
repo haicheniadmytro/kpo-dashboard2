@@ -27,6 +27,6 @@ jobs:
         run: python -m compileall -q app.py config.py analytics data filters ui utils tests
       - name: Import application modules
         run: |
-          python -c "import config; import utils.dates; import data.parser; import data.source; import filters.periods; import ui.components; import analytics.metrics; import analytics.anomalies; import analytics.distribution; import analytics.forecasts; import analytics.comparisons; import analytics.charts; import ui.pages.context; import ui.pages.overview; import ui.pages.dynamics; import ui.pages.operations; import ui.pages.workload; import ui.pages.comparisons; import ui.pages.year_summary"
+          python -c "import config; import utils.dates; import data.parser; import data.source; import filters.periods; import ui.components; import analytics.metrics; import analytics.anomalies; import analytics.period_comparison; import analytics.distribution; import analytics.forecasts; import analytics.comparisons; import analytics.charts; import ui.pages.context; import ui.pages.overview; import ui.pages.dynamics; import ui.pages.operations; import ui.pages.workload; import ui.pages.comparisons; import ui.pages.year_summary"
       - name: Run regression tests
         run: python -m unittest discover -s tests -v
