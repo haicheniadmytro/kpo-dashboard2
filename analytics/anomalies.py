@@ -139,7 +139,11 @@ def detect_approval_anomalies(
             lambda values: np.median(np.abs(values - np.median(values))),
             raw=True,
         )
-        scale = (part["rolling_mad"] * 1.4826).replace(0, np.nan)
+        scale = part["rolling_mad"] * 1.4826
+        # When most rates are identical, MAD can be zero even for a clear
+        # outlier. Use the local standard deviation only as a fallback.
+        fallback_scale = rolling.std(ddof=0)
+        scale = scale.where(scale > 1e-9, fallback_scale).replace(0, np.nan)
         part["z_score"] = (part["approval_rate"] - part["rolling_median"]) / scale
         part["is_anomaly"] = part["z_score"].abs() > threshold
         results.append(part)
