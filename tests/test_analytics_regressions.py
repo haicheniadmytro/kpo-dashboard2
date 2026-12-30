@@ -28,7 +28,7 @@ class DistributionRegressionTests(unittest.TestCase):
         grid = np.linspace(-2.0, 3.0, 17)
         bandwidth = 0.7
 
-        actual = gaussian_kde_np(data, grid, bandwidth)
+        actual = gaussian_kde_np.__wrapped__(data, grid, bandwidth)
         u = (grid[:, None] - data[None, :]) / bandwidth
         expected = np.exp(-0.5 * u * u).sum(axis=1) / (
             len(data) * bandwidth * np.sqrt(2 * np.pi)
@@ -53,7 +53,7 @@ class ApprovalAnomalyTests(unittest.TestCase):
             }
         )
 
-        result = detect_approval_anomalies(
+        result = detect_approval_anomalies.__wrapped__(
             frame, window=14, threshold=3.0, min_decisions=20
         )
         flagged = result[result["is_anomaly"]]
