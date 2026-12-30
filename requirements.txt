@@ -1,6 +1,5 @@
-streamlit
+streamlit>=1.69.0
 pandas
 plotly
 gspread
 google-auth
-streamlit-autorefresh
